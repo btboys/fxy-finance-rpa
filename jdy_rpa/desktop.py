@@ -1,0 +1,106 @@
+"""桌面客户端：内置 HTTP 服务 + 原生窗口（pywebview）。
+
+没有 pywebview 时降级为系统浏览器打开同一页面，服务继续运行。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import urllib.error
+import urllib.request
+import webbrowser
+
+from .webapp import make_server
+
+WINDOW_TITLE = "精斗云账套"
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _default_cookie_jar() -> str:
+    if sys.platform == "darwin":
+        base = os.path.expanduser("~/Library/Application Support/JdyRpa")
+    elif os.name == "nt":
+        base = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "JdyRpa")
+    else:
+        base = os.path.expanduser("~/.local/share/jdy-rpa")
+    return os.path.join(base, "cookies.json")
+
+
+def self_test() -> int:
+    """打包产物冒烟：起服务，校验静态页与鉴权接口，结果写临时文件并返回退出码。"""
+    port = _free_port()
+    httpd = make_server("127.0.0.1", port)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{port}"
+    result = {"port": port}
+    try:
+        html = urllib.request.urlopen(base + "/", timeout=10).read().decode("utf-8")
+        result["html_ok"] = "精斗云" in html and "loginForm" in html
+        try:
+            urllib.request.urlopen(base + "/api/me", timeout=10)
+            result["api_me_status"] = 200
+        except urllib.error.HTTPError as exc:
+            result["api_me_status"] = exc.code
+    except Exception as exc:  # noqa: BLE001 - 冒烟阶段记录一切
+        result["error"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        httpd.shutdown()
+    ok = bool(result.get("html_ok")) and result.get("api_me_status") == 401
+    result["ok"] = ok
+    path = os.path.join(tempfile.gettempdir(), "jdyrpa-selftest.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False)
+    print(json.dumps(result, ensure_ascii=False), file=sys.stderr)
+    return 0 if ok else 1
+
+
+def main() -> int:
+    if "--self-test" in sys.argv[1:]:
+        return self_test()
+    os.environ.setdefault("JDY_COOKIE_JAR", _default_cookie_jar())
+    port = _free_port()
+    httpd = make_server("127.0.0.1", port)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{port}/"
+
+    try:
+        import webview
+    except ImportError:
+        print(f"未安装 pywebview，改用系统浏览器：{url}")
+        webbrowser.open(url)
+        try:
+            thread.join()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            httpd.shutdown()
+        return 0
+
+    try:
+        webview.create_window(WINDOW_TITLE, url, width=1120, height=800, min_size=(900, 620))
+        webview.start()
+    except Exception as exc:  # noqa: BLE001 - 缺 WebView2/.NET 时退回系统浏览器
+        print(f"原生窗口不可用（{type(exc).__name__}: {exc}），改用系统浏览器：{url}")
+        webbrowser.open(url)
+        try:
+            thread.join()
+        except KeyboardInterrupt:
+            pass
+    finally:
+        httpd.shutdown()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

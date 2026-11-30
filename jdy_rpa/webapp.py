@@ -1,0 +1,229 @@
+"""本地 Web 界面：登录精斗云 -> 展示企业与账套列表。
+
+零框架依赖（stdlib http.server），单进程内存会话。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import sys
+import threading
+from http import HTTPStatus
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from .client import ACCT_PRODUCT, JdyClient, JdyError, TwoFactorRequired, VipAuthError
+
+def _static_file() -> Path:
+    base = Path(getattr(sys, "_MEIPASS", None) or Path(__file__).parent)
+    for candidate in (base / "jdy_rpa" / "static" / "index.html", Path(__file__).with_name("static") / "index.html"):
+        if candidate.exists():
+            return candidate
+    return Path(__file__).with_name("static") / "index.html"
+
+
+STATIC = _static_file()
+COOKIE_JAR = os.environ.get("JDY_COOKIE_JAR")
+SESSIONS: dict[str, dict] = {}
+LOCK = threading.Lock()
+COOKIE_NAME = "jdy_sid"
+
+
+def _new_client() -> JdyClient:
+    client = JdyClient()
+    if os.environ.get("JDY_COOKIE_FILE"):
+        client.load_cookies(os.environ["JDY_COOKIE_FILE"])
+    elif COOKIE_JAR:
+        client.load_cookies(COOKIE_JAR)
+    vip_cookie = os.environ.get("JDY_VIP_COOKIE")
+    if vip_cookie:
+        client.import_vip_cookie(vip_cookie)
+    return client
+
+
+def _corp_payload(client: JdyClient) -> dict:
+    corp = client.corp_current() or {}
+    info = corp.get("corpInfo") or {}
+    return {
+        "corpId": info.get("corpId"),
+        "corpName": info.get("corpName"),
+        "userName": info.get("userName"),
+        "corpCertState": info.get("corpCertState"),
+        "loginAccount": corp.get("loginAccount"),
+    }
+
+
+def _services_payload(client: JdyClient) -> dict:
+    owned = client.services(page_size=50) or {}
+    items = []
+    for item in owned.get("itemList") or []:
+        items.append(
+            {
+                "name": item.get("serviceName") or item.get("name"),
+                "type": item.get("serviceType"),
+                "status": item.get("serviceStatus"),
+            }
+        )
+    return {"count": owned.get("count", len(items)), "items": items}
+
+
+def _normalize_accounts(data: dict) -> dict:
+    items = []
+    for row in data.get("items") or []:
+        items.append(
+            {
+                "acctId": row.get("acctId") or row.get("dbid"),
+                "number": row.get("number"),
+                "name": row.get("name"),
+                "year": row.get("currentYear"),
+                "period": row.get("currentPeriod"),
+                "modifyName": row.get("modifyName"),
+                "modifyTime": row.get("modifyTime"),
+            }
+        )
+    return {"total": data.get("records", len(items)), "items": items}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "jdy-rpa"
+
+    def log_message(self, fmt, *args):  # 静音，交给上层日志
+        pass
+
+    # ---- helpers ----
+    def _send(self, status: int, body: bytes, ctype: str, cookie: str | None = None) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, status: int, payload: dict, cookie: str | None = None) -> None:
+        self._send(status, json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8", cookie)
+
+    def _sid(self) -> str | None:
+        raw = self.headers.get("Cookie")
+        if not raw:
+            return None
+        jar = SimpleCookie()
+        try:
+            jar.load(raw)
+        except Exception:  # noqa: BLE001 - 非法 cookie 视为未登录
+            return None
+        morsel = jar.get(COOKIE_NAME)
+        return morsel.value if morsel else None
+
+    def _session(self) -> tuple[str | None, dict | None]:
+        sid = self._sid()
+        return sid, SESSIONS.get(sid) if sid else None
+
+    def _body(self) -> dict:
+        length = int(self.headers.get("Content-Length") or 0)
+        if not length:
+            return {}
+        try:
+            return json.loads(self.rfile.read(length) or b"{}")
+        except ValueError:
+            return {}
+
+    # ---- routes ----
+    def do_GET(self):  # noqa: N802
+        path = self.path.split("?")[0]
+        if path in ("/", "/index.html"):
+            body = STATIC.read_bytes()
+            self._send(HTTPStatus.OK, body, "text/html; charset=utf-8")
+            return
+        if path == "/api/me":
+            _, sess = self._session()
+            if not sess:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "未登录"})
+                return
+            client: JdyClient = sess["client"]
+            try:
+                self._json(HTTPStatus.OK, {"corp": _corp_payload(client), "services": sess["services"]})
+            except JdyError as e:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e), "code": e.code})
+            return
+        if path == "/api/accounts":
+            _, sess = self._session()
+            if not sess:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "未登录"})
+                return
+            client: JdyClient = sess["client"]
+            try:
+                try:
+                    data = client.vip_accounts()
+                except VipAuthError:
+                    data = client.enter_cloud_accounting()
+                self._json(HTTPStatus.OK, {"accounts": _normalize_accounts(data)})
+            except VipAuthError as e:
+                self._json(HTTPStatus.CONFLICT, {"error": "需要云会计产品会话", "detail": str(e), "raw": e.payload})
+            except JdyError as e:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e), "code": e.code})
+            return
+        self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+    def do_POST(self):  # noqa: N802
+        path = self.path.split("?")[0]
+        if path == "/api/login":
+            data = self._body()
+            account = (data.get("account") or "").strip()
+            password = data.get("password") or ""
+            if not account or not password:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "请输入账号和密码"})
+                return
+            client = _new_client()
+            try:
+                result = client.login(account, password)
+            except TwoFactorRequired as e:
+                self._json(HTTPStatus.CONFLICT, {"error": "该账号开启二次验证，无法纯 HTTP 登录", "detail": str(e)})
+                return
+            except JdyError as e:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": str(e), "code": e.code})
+                return
+            except Exception as e:  # noqa: BLE001 - 网络异常统一报错
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"{type(e).__name__}: {e}"})
+                return
+            if COOKIE_JAR:
+                try:
+                    client.save_cookies(COOKIE_JAR)
+                except OSError:
+                    pass
+            sid = secrets.token_urlsafe(24)
+            services = _services_payload(client)
+            with LOCK:
+                SESSIONS[sid] = {"client": client, "services": services, "account": account}
+            self._json(
+                HTTPStatus.OK,
+                {"corp": _corp_payload(client), "services": services},
+                cookie=f"{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax",
+            )
+            return
+        if path == "/api/logout":
+            sid, _ = self._session()
+            with LOCK:
+                SESSIONS.pop(sid, None)
+            self._json(HTTPStatus.OK, {"ok": True}, cookie=f"{COOKIE_NAME}=; Path=/; Max-Age=0")
+            return
+        self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+
+def make_server(host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
+    return ThreadingHTTPServer((host, port), Handler)
+
+
+def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
+    httpd = make_server(host, port)
+    print(f"jdy-rpa web: http://{host}:{port}")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()

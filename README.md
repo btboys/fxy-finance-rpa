@@ -1,0 +1,127 @@
+# jdy-rpa
+
+精斗云（jdy.com）工作台的无浏览器客户端：用 HTTP 复刻网页登录与业务会话，可直接嵌入 RPA 流程。
+
+## 原理
+
+浏览器登录实际只做了这些请求（`service.jdy.com`）：
+
+| # | 请求 | 作用 |
+|---|------|------|
+| 1 | `GET /workbench/web/account.html` | 下发 `tgw_l7_route` / `rec_id` / `browserId` |
+| 2 | `POST /workbench/api/extension/gray/isGrayAccount` | `{account, browserId}`，定位按域 |
+| 3 | `GET /workbench/api/sso/system/parameter` | 下发 `uqKey`，返回 `captchaType` |
+| 4 | `GET /workbench/api/sso/oauth2/logonUser` | 未登录时返回 `not logon` |
+| 5 | `POST /workbench/api/sso/login/accountLogin` | 账号密码登录 |
+| 6 | `GET /workbench/api/sso/oauth2/authorize?redirectUrl=…` | 302 → `jdyAuthCode` |
+| 7 | `GET /workbench/api/service/auth?jdyAuthCode=…` | 302 → `index.html`，业务会话生效 |
+
+登录请求体：
+
+```json
+{"entityId":"<16位hex>","name":"<账号>","password":"<RSA密文>","security":1,"sourceFrom":"302"}
+```
+
+- 密码用页面同款 RSA 公钥（`common.de7a8d04.js` 内的 JSEncrypt 公钥，PKCS#1 v1.5）加密后 Base64 提交。
+- `entityId` 为客户端随机 16 位 hex。
+- 登录成功后服务端下发 `jdySessionId` / `jwt`（域 `service.jdy.com`），后续接口靠它鉴权；`whoami` 等命令只依赖这份会话。
+
+## 安装
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+```
+
+## 使用
+
+```bash
+# 登录（写会话到 ~/.jdy-rpa/cookies.json，权限 600）
+JDY_PASSWORD='***' python3 -m jdy_rpa login --account 18676037292
+
+# 当前企业与用户
+python3 -m jdy_rpa whoami
+
+# 已开通 / 共享服务
+python3 -m jdy_rpa services --shared
+
+# 透传任意接口（已带登录态）
+python3 -m jdy_rpa request POST /workbench/api/service/servicelist/getown --body '{"pageSize":10,"currentPage":1}'
+```
+
+参数也可用环境变量：`JDY_ACCOUNT` / `JDY_PASSWORD`；会话文件用 `--cookie-file` 或 `JDY_COOKIE_FILE` 覆盖。
+
+## 代码用法
+
+```python
+from jdy_rpa import JdyClient
+
+c = JdyClient()
+c.load_cookies("~/.jdy-rpa/cookies.json") or c.login("18676037292", "***")
+print(c.corp_current()["corpInfo"]["corpName"])
+print(c.services(page_size=20))
+print(c.api("GET", "/workbench/api/service/service-code?corpId=5747078"))
+```
+
+## 已知边界
+
+- `captchaType` 当前为 `0`（无图形验证码）；服务端改为滑块/图形验证码时需另行接入。
+- 账号开启二次验证会抛 `TwoFactorRequired`，纯密码 HTTP 登录无法继续。
+- 没有购买/试用产品时 `servicelist/getown` 返回 `count: 0`，页面只展示试用与演示账套入口。
+- 会话约 12 小时（`jdySessionId` Max-Age 43200），过期后重新 `login`。
+
+## Web 界面
+
+```bash
+python3 -m jdy_rpa web --port 8765     # 打开 http://127.0.0.1:8765
+```
+
+- 登录表单 → 后端 `POST /api/login`（工作台账号密码），前端只拿企业/服务/账套数据，凭据与 cookie 不下发浏览器（`HttpOnly` sid）。
+- 账套列表接口：`POST https://vip1-hz.jdy.com/acct/bu.do?m=list`，body `productType=acct_v4`，
+  需要**云会计产品会话**：cookie `userId` / `ysSession` / `dbId` / `siId` 等 + 请求头 `app-token`（JWT，`ext.shareKey=db.share3`）。
+  返回 `{msg:"操作成功", data:{records, items:[{acctId, dbid, number, name, currentYear, currentPeriod, modifyName, modifyTime, url}]}}`。
+- 无产品会话时 `GET /api/accounts` 返回 `409`，页面显示“当前登录会话没有云会计账套权限”。
+- 自动进入云会计：`GET /api/accounts` 在 `VipAuthError` 时自动降级调用 `JdyClient.enter_cloud_accounting()`——取工作台服务项的入口 URL 跟随 SSO 后再取账套；CLI `accounts` 同样降级。
+  服务项字段以真实企业返回为准；缺入口 URL 时会把原始服务项抛到页面/响应里，便于一次性补齐映射。
+
+调试/运维夹具（非登录流程，直接复用已有云会计会话）：
+
+```bash
+JDY_VIP_COOKIE='userId=...; ysSession=...; dbId=...; app-token=...' \
+  python3 -m jdy_rpa web --port 8765       # 或 python3 -m jdy_rpa accounts
+JDY_VIP_APP_TOKEN='<JWT>' ...              # 仅补 app-token 头
+```
+
+| 页面状态 | 触发 |
+|---|---|
+| 企业卡片 + 服务列表 | 工作台登录成功 |
+| 账套表格 | 云会计会话有效 |
+| “没有云会计账套权限” | 账号未开通云会计/未进入账套 |
+
+## 桌面客户端
+
+同一个页面打成原生桌面应用：内置 HTTP 服务 + 系统 WebView（macOS WKWebView / Windows WebView2），双击即用，用户无需装 Python。
+
+```bash
+# 开发时直接起窗口
+pip install pywebview
+python3 -m jdy_rpa desktop
+
+# macOS 打包（产出 dist/JdyRpa.app）
+bash packaging/build_macos.sh
+ditto -c -k --sequesterRsrc --keepParent dist/JdyRpa.app dist/JdyRpa-macos.zip
+
+# Windows 打包（产出 dist/JdyRpa.exe，单文件）
+pwsh packaging/build_windows.ps1
+```
+
+- 会话落盘：`~/Library/Application Support/JdyRpa/cookies.json`（macOS）/ `%APPDATA%\JdyRpa\cookies.json`（Windows），权限 600，只存 jdy cookie，不存密码。
+- 端口随机绑定 `127.0.0.1`，仅本机可访问；关窗即退出服务。
+- 未装 pywebview 时自动降级为系统浏览器打开同一页面。
+- 云会计账套仍走 `JDY_VIP_COOKIE` / 自动进入云会计（待真实账号验证入口字段）。
+
+分发注意：未签名应用首次打开会被拦。
+
+- macOS：右键 → 打开，或 `xattr -dr com.apple.quarantine /Applications/JdyRpa.app`；正式分发需 Developer ID 签名 + 公证。
+- Windows：SmartScreen「更多信息 → 仍要运行」；正式分发建议代码签名；`packaging/windows_installer.iss` 可配 Inno Setup 出安装包。
+- CI：`.github/workflows/desktop.yml` 在 tag 推送时同时产出 macOS zip 与 Windows exe。

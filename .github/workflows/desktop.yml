@@ -1,0 +1,53 @@
+name: desktop
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python3 -m pip install -r requirements.txt pywebview pyinstaller
+      - run: bash packaging/build_macos.sh
+      - name: self-test
+        run: ./dist/JdyRpa.app/Contents/MacOS/JdyRpa --self-test
+      - run: cd dist && ditto -c -k --sequesterRsrc --keepParent JdyRpa.app JdyRpa-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JdyRpa-macos
+          path: dist/JdyRpa-macos.zip
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+      - run: pwsh packaging/build_windows.ps1
+      - name: self-test
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\JdyRpa.exe" -ArgumentList "--self-test" -Wait -PassThru
+          Get-Content "$env:TEMP\jdyrpa-selftest.json"
+          if ($p.ExitCode -ne 0) { throw "self-test failed (exit $($p.ExitCode))" }
+      - name: installer
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { throw "ISCC not found" }
+          & $iscc "packaging\windows_installer.iss"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JdyRpa-windows
+          path: |
+            dist/JdyRpa.exe
+            dist/JdyRpa-Setup-*.exe

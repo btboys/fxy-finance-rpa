@@ -1,0 +1,19 @@
+[project]
+name = "jdy-rpa"
+version = "0.1.0"
+description = "精斗云工作台 HTTP 客户端（无需浏览器）"
+requires-python = ">=3.10"
+dependencies = ["requests>=2.31", "cryptography>=42"]
+
+[project.optional-dependencies]
+desktop = ["pywebview>=5"]
+
+[project.scripts]
+jdy = "jdy_rpa.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["jdy_rpa"]
