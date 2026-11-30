@@ -163,6 +163,7 @@ POST /jdy-fi/<acctId>/sys/v1/init            -> 账套初始化
 | 现金流量项目 | `GET /rpt/v1/cashflow/item` | 3 棵顶级树 |
 | 科目现金流量项目 | 科目行 `cashFlowInItem/cashFlowOutItem` + 上述树 | 覆盖 |
 | 财务初始余额 | `GET /gl/v1/finance/balance?expand=false&classId=<1-5>&showCur=false` | 32/12/5/5/13 行 |
+| 现金流量初始余额 | `GET /bs/v1/cash-flow` | 25 行（另一账套 36 行） |
 | 往来科目 | `GET /gl/v1/current-account` | 6 条 |
 
 进账套前会清理继承来的 `ysSession/app-token/dbId/siId` 等旧 cookie，否则实时会话与旧 cookie 冲突，接口返回 `3000003002 未登录或登录信息已过期`。

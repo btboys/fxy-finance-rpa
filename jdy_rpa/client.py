@@ -404,6 +404,7 @@ class JdyClient:
             "auxItems": ("GET", "/gl/v1/item/page", {"page": 1, "rows": 500}),
             "cashflowItems": ("GET", "/rpt/v1/cashflow/item"),
             "currentAccounts": ("GET", "/gl/v1/current-account"),
+            "cashflowBalances": ("GET", "/bs/v1/cash-flow"),
         }
         out = {}
         for name, spec in kinds.items():
