@@ -307,6 +307,9 @@ async function loadAccounts() {
     renderAccts();
     $("pfoot").textContent = "";
     $("pane").innerHTML = '<div class="empty">选择左侧账套查看凭证与基础资料</div>';
+    setPagerEnabled(false);
+    const last = localStorage.getItem("jdy.lastAcct");
+    if (last && (state.accounts || []).some((a) => String(a.acctId) === last)) selectAccount(last);
   } catch (e) {
     $("acctList").innerHTML = `<div class="empty">${esc(e.message)}</div>`;
     alertBox($("loginAlert"), e.message, "error", e.body && e.body.raw);
@@ -331,8 +334,15 @@ $("acctList").addEventListener("click", (ev) => {
 });
 $("acctSearch").addEventListener("input", (ev) => { state.filter = ev.target.value; renderAccts(); });
 
+function setPagerEnabled(on) {
+  ["vchQuery", "vchPrev", "vchNext"].forEach((id) => { $(id).disabled = !on; });
+  $("vchFrom").disabled = !on; $("vchTo").disabled = !on;
+}
+
 async function selectAccount(acctId) {
   state.acct = String(acctId);
+  localStorage.setItem("jdy.lastAcct", state.acct);
+  setPagerEnabled(true);
   renderAccts();
   const a = (state.accounts || []).find((x) => String(x.acctId) === String(acctId));
   $("acctName").textContent = (a && a.name) || "账套";
