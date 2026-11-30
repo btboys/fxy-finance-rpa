@@ -6,139 +6,244 @@
 <title>精斗云账套</title>
 <style>
   :root {
-    --fg: #1f2329; --muted: #6b7280; --border: #e5e7eb; --surface: #fff;
-    --accent: #2563eb; --danger: #dc2626; --bg: #f6f7f9;
+    --bg: #F5F6F8; --side: #EEEFF2; --card: #FFFFFF; --line: #E2E4E9;
+    --fg: #1C1D20; --sub: #6E7480; --blue: #0A6CFF; --blue-ink: #1B57B8;
+    --blue-bg: #E9F0FE; --green: #1F7A4C; --green-bg: #E6F4EC;
+    --red: #C0362C; --red-bg: #FBEDEB;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --fg:#e6e8eb; --muted:#9aa4b2; --border:#2b3038; --surface:#171a1f; --bg:#0f1115; --accent:#60a5fa; --danger:#f87171; }
+    :root {
+      --bg:#15171B; --side:#1B1E23; --card:#1F2228; --line:#2B2F36;
+      --fg:#E7E9EE; --sub:#9AA1AC; --blue:#5B9BFF; --blue-ink:#A8C6FF;
+      --blue-bg:#1E2C45; --green:#63C08C; --green-bg:#1B2E26; --red:#EF8076; --red-bg:#32201E;
+    }
   }
   * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
-         color:var(--fg); background:var(--bg); min-height:100vh; }
-  .wrap { max-width: 960px; margin: 0 auto; padding: 32px 20px 64px; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
-  .card h2 { font-size: 15px; margin: 0 0 12px; display:flex; align-items:center; justify-content:space-between; }
-  label { display:block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
-  input[type=text], input[type=password] {
-    width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
-    background: var(--bg); color: var(--fg); font-size: 14px; margin-bottom: 14px;
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg); overflow: hidden;
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
   }
-  input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
-  button { font: inherit; padding: 9px 16px; border-radius: 8px; border: 1px solid var(--border);
-           background: var(--surface); color: var(--fg); cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
-  button:disabled { opacity: .55; cursor: default; }
-  .row { display:flex; gap:10px; align-items:center; flex-wrap: wrap; }
-  .grow { flex: 1; }
-  .kv { display:grid; grid-template-columns: 96px 1fr; gap: 4px 12px; font-size: 13px; }
-  .kv dt { color: var(--muted); }
-  .kv dd { margin: 0; word-break: break-all; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
-  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
-  #accounts th:nth-child(1), #accounts td:nth-child(1) { width: 92px; }
-  #accounts th:nth-child(3), #accounts td:nth-child(3) { width: 58px; }
-  #accounts th:nth-child(4), #accounts td:nth-child(4) { width: 56px; }
-  #accounts th:nth-child(5), #accounts td:nth-child(5) { width: 72px; }
-  #accounts th:nth-child(6), #accounts td:nth-child(6) { width: 168px; }
-  #bdBody table { table-layout: auto; }
-  #bdBody td { white-space: nowrap; }
-  th { color: var(--muted); font-weight: 500; }
-  tbody tr:last-child td { border-bottom: none; }
-  .badge { display:inline-block; padding:1px 8px; border-radius: 999px; font-size:12px; border:1px solid var(--border); color: var(--muted); }
-  .empty { padding: 24px 4px; color: var(--muted); text-align: center; }
-  .msg { padding: 10px 12px; border-radius: 8px; font-size: 13px; margin-bottom: 12px; display:none; }
-  .msg.error { display:block; background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
-  .msg.info { display:block; background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--fg); }
-  pre { margin: 8px 0 0; padding: 10px; background: var(--bg); border-radius: 8px; overflow:auto; max-height: 180px; font-size: 12px; }
+  button, input { font: inherit; }
   .hidden { display: none !important; }
-  .muted { color: var(--muted); }
+  .num { font-variant-numeric: tabular-nums; font-family: "SF Mono", ui-monospace, Menlo, Consolas, monospace; }
+  .muted { color: var(--sub); }
+  .grow { flex: 1; }
+
+  /* ---------- 登录 ---------- */
+  .login-wrap { height: 100%; display: grid; place-items: center; background:
+      radial-gradient(1200px 500px at 50% -10%, color-mix(in srgb, var(--blue) 8%, transparent), transparent 70%), var(--bg); }
+  .login-card { width: 380px; background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+                padding: 28px 28px 24px; box-shadow: 0 18px 40px -24px rgba(20, 30, 50, .25); }
+  .login-brand { display: flex; align-items: baseline; gap: 8px; color: var(--sub); font-size: 12px; margin-bottom: 18px; }
+  .login-brand b { color: var(--fg); font-size: 14px; letter-spacing: .02em; }
+  .login-card h1 { margin: 0 0 4px; font-size: 20px; letter-spacing: -.01em; }
+  .login-card .sub { margin: 0 0 20px; color: var(--sub); font-size: 12.5px; }
+  label.field { display: block; margin-bottom: 12px; }
+  label.field span { display: block; font-size: 12px; color: var(--sub); margin-bottom: 6px; }
+  input.text { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px;
+               background: var(--bg); color: var(--fg); outline: none; }
+  input.text:focus { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 18%, transparent); }
+  .btn { border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 8px;
+         padding: 6px 12px; font-size: 13px; cursor: pointer; }
+  .btn:hover { border-color: color-mix(in srgb, var(--fg) 20%, var(--line)); }
+  .btn.pri { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 500; }
+  .btn.pri:hover { filter: brightness(1.05); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn.block { width: 100%; padding: 10px; font-size: 14px; }
+  .alert { display: none; border-radius: 8px; padding: 9px 11px; font-size: 12.5px; margin-bottom: 14px; }
+  .alert.error { display: block; background: var(--red-bg); color: var(--red); }
+  .alert.info { display: block; background: var(--blue-bg); color: var(--blue-ink); }
+  .alert pre { margin: 8px 0 0; max-height: 140px; overflow: auto; font-size: 11.5px; }
+
+  /* ---------- 应用 ---------- */
+  .app { height: 100%; display: flex; flex-direction: column; }
+  .titlebar { height: 40px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px;
+              border-bottom: 1px solid var(--line); background: linear-gradient(#FAFBFC, #F3F4F7); }
+  @media (prefers-color-scheme: dark) { .titlebar { background: linear-gradient(#22252B, #1B1E23); } }
+  .titlebar b { font-size: 12.5px; }
+  .titlebar .sep { color: var(--sub); font-size: 12px; }
+  .titlebar .sp { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .search { width: 200px; border: 1px solid var(--line); border-radius: 7px; padding: 4px 9px;
+            background: var(--card); color: var(--fg); font-size: 12.5px; outline: none; }
+  .pill { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 999px;
+          background: color-mix(in srgb, var(--fg) 6%, transparent); color: var(--sub); }
+  .pill.g { background: var(--green-bg); color: var(--green); }
+  .pill.b { background: var(--blue-bg); color: var(--blue-ink); }
+  .pill.r { background: var(--red-bg); color: var(--red); }
+
+  .body { flex: 1; display: grid; grid-template-columns: 260px 1fr; min-height: 0; }
+  aside.side { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .firm { display: flex; gap: 10px; align-items: center; padding: 14px 14px 10px; }
+  .avatar { width: 30px; height: 30px; border-radius: 8px; background: color-mix(in srgb, var(--blue) 16%, var(--card));
+            color: var(--blue-ink); display: grid; place-items: center; font-size: 13px; font-weight: 600; flex: none; }
+  .firm b { font-size: 13px; display: block; }
+  .firm small { display: block; color: var(--sub); font-size: 11px; }
+  .sec { padding: 10px 16px 6px; color: var(--sub); font-size: 11px; font-weight: 600; letter-spacing: .03em; }
+  .acctlist { overflow: auto; padding: 0 8px 8px; flex: 1; min-height: 0; }
+  .row { display: flex; gap: 8px; align-items: center; padding: 7px 8px; border-radius: 7px; cursor: pointer; }
+  .row:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+  .row[aria-selected="true"] { background: var(--blue-bg); color: var(--blue-ink); }
+  .row .no { width: 40px; flex: none; color: var(--sub); font-size: 11px; }
+  .row[aria-selected="true"] .no { color: var(--blue-ink); }
+  .row .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+  .row .pd { font-size: 11px; color: var(--sub); }
+  .side-foot { border-top: 1px solid var(--line); padding: 10px; display: flex; gap: 8px; }
+  .side-foot .btn { flex: 1; background: transparent; }
+
+  main { min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+  .hero { padding: 18px 26px 4px; display: flex; align-items: flex-end; gap: 14px; }
+  .hero h1 { margin: 0; font-size: 21px; letter-spacing: -.01em; line-height: 1.25; }
+  .hero .sp { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .metaline { padding: 0 26px 12px; color: var(--sub); font-size: 12px; display: flex; gap: 14px; flex-wrap: wrap; }
+  .metaline b { color: var(--fg); font-weight: 500; }
+
+  .segwrap { padding: 0 26px 12px; display: flex; align-items: center; gap: 12px; }
+  .seg { display: flex; background: color-mix(in srgb, var(--fg) 7%, transparent); border-radius: 8px; padding: 2px; }
+  .seg button { border: 0; background: none; color: var(--sub); font-size: 12.5px; padding: 5px 12px;
+                border-radius: 6px; cursor: pointer; }
+  .seg button[aria-selected="true"] { background: var(--card); color: var(--fg); font-weight: 600;
+                                      box-shadow: 0 1px 2px rgba(0,0,0,.10); }
+  .segwrap .tmeta { margin-left: auto; color: var(--sub); font-size: 11.5px; }
+
+  .panel { margin: 0 26px 18px; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+           display: flex; flex-direction: column; min-height: 0; flex: 1; overflow: hidden; }
+  .ptool { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: var(--card); border-bottom: 1px solid var(--line);
+           color: var(--sub); font-size: 11.5px; flex-wrap: wrap; }
+  input.period { width: 88px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 7px;
+                 background: var(--bg); color: var(--fg); font-size: 12px; }
+  .scroll { overflow-y: scroll; overflow-x: hidden; flex: 1; min-height: 0; }
+  .scroll::-webkit-scrollbar, .acctlist::-webkit-scrollbar { width: 10px; height: 10px; }
+  .scroll::-webkit-scrollbar-thumb, .acctlist::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--fg) 22%, transparent); border-radius: 6px; border: 2px solid var(--card); }
+  .scroll::-webkit-scrollbar-track, .acctlist::-webkit-scrollbar-track { background: transparent; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  thead th { position: sticky; top: 0; z-index: 1; background: color-mix(in srgb, var(--fg) 3%, var(--card));
+             text-align: left; font-weight: 600; color: var(--sub); font-size: 12px; padding: 8px 12px;
+             border-bottom: 1px solid var(--line); white-space: nowrap; }
+  tbody td { padding: 9px 12px; border-bottom: 1px solid color-mix(in srgb, var(--fg) 6%, transparent); vertical-align: top; }
+  tbody tr:hover td { background: color-mix(in srgb, var(--blue) 4%, transparent); }
+  td.r, th.r { text-align: right; }
+  tbody tr:last-child td { border-bottom: none; }
+  .pfoot { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px;
+           border-top: 1px solid var(--line); color: var(--sub); font-size: 11.5px;
+           background: color-mix(in srgb, var(--fg) 2%, var(--card)); }
+  #pane table + table { margin-top: 16px; }
+  #pane thead tr.sectitle th { position: static; padding-top: 14px; color: var(--fg); font-size: 12.5px; letter-spacing: .01em; background: color-mix(in srgb, var(--fg) 3%, var(--card)); }
+  .empty { padding: 36px 12px; text-align: center; color: var(--sub); font-size: 13px; }
+  .facts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0 16px; padding: 0 2px; }
+  .facts div { padding: 8px 0; border-top: 1px solid var(--line); }
+  .facts dt { color: var(--sub); font-size: 11.5px; }
+  .facts dd { margin: 2px 0 0; font-size: 15px; }
+  .grouphead td { background: color-mix(in srgb, var(--fg) 3%, transparent); color: var(--sub);
+                  font-size: 12px; font-weight: 600; }
+  @media (max-width: 920px) {
+    .body { grid-template-columns: 1fr; }
+    aside.side { max-height: 190px; border-right: 0; border-bottom: 1px solid var(--line); }
+    .hero h1 { font-size: 18px; }
+    .panel { margin: 0 14px 14px; }
+  }
+  .indent1 { padding-left: 12px; } .indent2 { padding-left: 28px; } .indent3 { padding-left: 44px; }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <h1>精斗云工作台</h1>
-  <div class="sub">账号密码登录，查看企业与账套</div>
 
-  <div id="alert" class="msg"></div>
-
-  <section id="loginView" class="card">
-    <h2>登录</h2>
+<div id="loginView" class="login-wrap">
+  <div class="login-card">
+    <div class="login-brand"><b>精斗云账套</b><span>云会计多账套plus</span></div>
+    <h1>登录工作台</h1>
+    <p class="sub">账号密码只在服务端使用，不下发浏览器</p>
+    <div id="loginAlert" class="alert"></div>
     <form id="loginForm">
-      <label for="account">账号</label>
-      <input id="account" type="text" name="account" autocomplete="username" placeholder="手机号 / 登录名" required>
-      <label for="password">密码</label>
-      <input id="password" type="password" name="password" autocomplete="current-password" placeholder="密码" required>
-      <div class="row">
-        <button class="primary" id="loginBtn" type="submit">登录</button>
-        <span class="muted">凭据只用于服务端登录，不下发浏览器</span>
-      </div>
+      <label class="field"><span>账号</span>
+        <input class="text" id="account" type="text" autocomplete="username" placeholder="手机号 / 登录名" required>
+      </label>
+      <label class="field"><span>密码</span>
+        <input class="text" id="password" type="password" autocomplete="current-password" placeholder="密码" required>
+      </label>
+      <button class="btn pri block" id="loginBtn" type="submit">登录</button>
     </form>
-  </section>
+  </div>
+</div>
 
-  <section id="mainView" class="hidden">
-    <div class="card">
-      <h2>当前企业
-        <span class="row">
-          <button id="refreshBtn" type="button">刷新</button>
-          <button id="logoutBtn" type="button">退出</button>
-        </span>
-      </h2>
-      <dl class="kv" id="corpInfo"></dl>
-    </div>
-
-    <div class="card">
-      <h2>我的服务</h2>
-      <div id="services"></div>
-    </div>
-
-    <div class="card">
-      <h2>账套列表 <span class="muted" id="acctMeta"></span></h2>
-      <div id="accounts"></div>
-    </div>
-
-    <div class="card hidden" id="bdCard">
-      <h2>基础资料 <span class="muted" id="bdTitle"></span></h2>
-      <dl class="kv" id="bdInfo" style="margin-bottom:16px"></dl>
-      <div class="tabs" id="bdTabs"></div>
-      <input class="bdfilter" id="bdFilter" type="text" placeholder="筛选…" autocomplete="off">
-      <div id="bdBody"></div>
-    </div>
-
-    <div class="card hidden" id="vchCard">
-      <h2>凭证列表 <span class="muted" id="vchTitle"></span></h2>
-      <div class="row" style="margin-bottom:12px">
-        <label for="vchFrom" style="margin:0">期间</label>
-        <input id="vchFrom" type="text" inputmode="numeric" style="width:100px;margin:0" placeholder="202501">
-        <span class="muted">至</span>
-        <input id="vchTo" type="text" inputmode="numeric" style="width:100px;margin:0" placeholder="202512">
-        <button id="vchQuery" class="primary" type="button">查询</button>
-        <span class="muted" id="vchMeta"></span>
-        <span class="grow"></span>
-        <button id="vchPrev" type="button">上一页</button>
-        <button id="vchNext" type="button">下一页</button>
+<div id="appView" class="app hidden">
+  <div class="titlebar">
+    <b>精斗云账套</b><span class="sep">—</span><span class="muted" id="svcName">云会计多账套plus</span>
+    <span class="sp">
+      <input id="acctSearch" class="search" placeholder="搜索账套" autocomplete="off">
+      <span class="pill" id="certPill">未认证</span>
+    </span>
+  </div>
+  <div class="body">
+    <aside class="side">
+      <div class="firm">
+        <span class="avatar" id="avatar">陈</span>
+        <div><b id="firmName">-</b><small id="firmMeta">-</small></div>
       </div>
-      <div id="vchBody"></div>
-    </div>
-  </section>
+      <div class="sec">账套</div>
+      <div class="acctlist" id="acctList"></div>
+      <div class="side-foot">
+        <button class="btn" id="refreshBtn" type="button">刷新</button>
+        <button class="btn" id="logoutBtn" type="button">退出</button>
+      </div>
+    </aside>
+    <main>
+      <div class="hero">
+        <h1 id="acctName">选择一个账套</h1>
+        <span class="pill b" id="periodPill"></span>
+        <span class="sp"><span class="muted" id="vchHint"></span></span>
+      </div>
+      <div class="metaline" id="metaLine"></div>
+      <div class="segwrap">
+        <div class="seg" id="tabs">
+          <button data-t="vch" aria-selected="true">凭证</button>
+          <button data-t="coa">科目</button>
+          <button data-t="aux">辅助核算</button>
+          <button data-t="init">初始余额</button>
+          <button data-t="other">基础设置</button>
+        </div>
+        <span class="tmeta" id="tabMeta"></span>
+      </div>
+      <section class="panel">
+        <div class="ptool" id="ptool">
+          <span>期间</span>
+          <input class="period num" id="vchFrom" placeholder="202501">
+          <span>至</span>
+          <input class="period num" id="vchTo" placeholder="202512">
+          <button class="btn" id="vchQuery" type="button">查询</button>
+          <span class="grow"></span>
+          <span id="vchMeta"></span>
+          <button class="btn" id="vchPrev" type="button">上一页</button>
+          <button class="btn" id="vchNext" type="button">下一页</button>
+        </div>
+        <div class="scroll" id="pane"></div>
+        <div class="pfoot" id="pfoot"></div>
+      </section>
+    </main>
+  </div>
 </div>
 
 <script>
 const $ = (id) => document.getElementById(id);
-const alertBox = $("alert");
-let busy = false;
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const money = (n) => (n === null || n === undefined || n === "") ? "" :
+  Number(n).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-function showAlert(text, kind = "error", detail) {
-  alertBox.className = "msg " + kind;
-  alertBox.textContent = text;
+let state = {
+  me: null, acct: null, tab: "vch", bd: null, info: null,
+  vch: { page: 1, pages: 1, records: 0, from: "", to: "" },
+  filter: "",
+};
+
+function alertBox(el, text, kind = "error", detail) {
+  el.className = "alert " + kind;
+  el.textContent = text;
   if (detail) {
     const pre = document.createElement("pre");
     pre.textContent = typeof detail === "string" ? detail : JSON.stringify(detail, null, 2);
-    alertBox.appendChild(pre);
+    el.appendChild(pre);
   }
 }
-function clearAlert() { alertBox.className = "msg"; alertBox.textContent = ""; }
+function clearAlert(el) { el.className = "alert"; el.textContent = ""; }
 
 async function api(path, options = {}) {
   const res = await fetch(path, { credentials: "same-origin", ...options });
@@ -152,92 +257,208 @@ async function api(path, options = {}) {
   return body;
 }
 
-function renderCorp(corp) {
-  const dl = $("corpInfo");
-  dl.innerHTML = "";
-  const rows = [
-    ["企业", corp.corpName],
-    ["企业 ID", corp.corpId],
-    ["当前用户", corp.userName],
-    ["认证状态", corp.corpCertState === 0 ? "未认证" : "已认证"],
-  ];
-  for (const [k, v] of rows) {
-    const dt = document.createElement("dt"); dt.textContent = k;
-    const dd = document.createElement("dd"); dd.textContent = v ?? "-";
-    dl.append(dt, dd);
+/* ---------- 登录 ---------- */
+$("loginForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  clearAlert($("loginAlert"));
+  const btn = $("loginBtn");
+  btn.disabled = true; btn.textContent = "登录中…";
+  try {
+    const me = await api("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ account: $("account").value.trim(), password: $("password").value }),
+    });
+    $("password").value = "";
+    enterApp(me);
+  } catch (e) {
+    alertBox($("loginAlert"), e.message, "error", e.body && e.body.detail);
+  } finally {
+    btn.disabled = false; btn.textContent = "登录";
   }
+});
+
+async function boot() {
+  try { enterApp(await api("/api/me")); } catch { /* 未登录 */ }
 }
 
-function renderServices(services) {
-  const box = $("services");
-  const items = (services && services.items) || [];
-  if (!items.length) {
-    box.innerHTML = '<div class="empty">该企业暂无已开通的产品服务</div>';
-    return;
-  }
-  box.innerHTML = '<div class="row">' + items.map(s =>
-    `<span class="badge">${escapeHtml(s.name || "-")}${s.type ? " · " + s.type : ""}</span>`).join("") + "</div>";
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-}
-
-function renderAccounts(data) {
-  const box = $("accounts");
-  const items = (data && data.items) || [];
-  $("acctMeta").textContent = data ? `共 ${data.total} 个` : "";
-  if (!items.length) {
-    box.innerHTML = '<div class="empty">暂无账套</div>';
-    return;
-  }
-  const head = "<tr><th>账套编号</th><th>名称</th><th>年度</th><th>期间</th><th>修改人</th><th>修改时间</th></tr>";
-  const rows = items.map(a => `<tr data-acct="${escapeHtml(a.acctId ?? "")}">
-      <td>${escapeHtml(a.number ?? "-")}</td>
-      <td>${escapeHtml(a.name ?? "-")}<div class="muted" style="font-size:12px">${escapeHtml(a.acctId ?? "")}</div></td>
-      <td>${escapeHtml(a.year ?? "-")}</td>
-      <td>${escapeHtml(a.period ?? "-")}</td>
-      <td>${escapeHtml(a.modifyName ?? "-")}</td>
-      <td>${escapeHtml(a.modifyTime ?? "-")}</td>
-    </tr>`).join("");
-  box.innerHTML = `<table><thead>${head}</thead><tbody>${rows}</tbody></table>`;
+/* ---------- 应用 ---------- */
+function enterApp(me) {
+  state.me = me;
+  $("loginView").classList.add("hidden");
+  $("appView").classList.remove("hidden");
+  const corp = me.corp || {};
+  $("firmName").textContent = corp.corpName || "-";
+  $("firmMeta").textContent = `${(me.services && me.services.count) || 0} 个服务 · ${corp.corpCertState === 0 ? "未认证" : "已认证"}`;
+  $("avatar").textContent = (corp.corpName || "精").slice(0, 1);
+  $("certPill").textContent = corp.corpCertState === 0 ? "未认证" : "已认证";
+  const svc = (me.services && me.services.items && me.services.items[0]) || null;
+  $("svcName").textContent = svc ? (svc.name || "云会计") : "云会计多账套plus";
+  loadAccounts();
 }
 
 async function loadAccounts() {
-  $("accounts").innerHTML = '<div class="empty">加载中…</div>';
+  $("acctList").innerHTML = '<div class="empty">加载账套…</div>';
   try {
     const data = await api("/api/accounts");
-    renderAccounts(data.accounts);
+    state.accounts = data.accounts.items || [];
+    const total = data.accounts.total ?? state.accounts.length;
+    $("firmMeta").textContent = `${total} 个账套 · ${$("certPill").textContent}`;
+    renderAccts();
+    $("pfoot").textContent = "";
+    $("pane").innerHTML = '<div class="empty">选择左侧账套查看凭证与基础资料</div>';
   } catch (e) {
-    $("acctMeta").textContent = "";
-    if (e.status === 409) {
-      $("accounts").innerHTML = '<div class="empty">当前登录会话没有云会计账套权限<br>' +
-        '<span class="muted">' + escapeHtml((e.body && e.body.detail) || e.message) + "</span></div>";
-      if (e.body && e.body.raw) {
-        showAlert("账套接口返回异常，原始数据见下；自动进入云会计的入口还需要用真实云会计账号确认一次。", "info", e.body.raw);
-      }
-      return;
-    }
-    $("accounts").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
-    showAlert(e.message);
+    $("acctList").innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    alertBox($("loginAlert"), e.message, "error", e.body && e.body.raw);
   }
 }
 
-const BD_VIEWS = [
-  ["accounts", "科目", [["number", "代码"], ["_disp", "名称"], ["dcType", "方向"], ["level", "级次"], ["groupName", "类别"], ["_aux", "辅助核算"]]],
-  ["accountClasses", "科目类别", [["id", "ID"], ["name", "名称"]]],
-  ["voucherWords", "凭证字", [["name", "凭证字"], ["prefix", "名称"], ["digit", "编号位数"]]],
-  ["currencies", "币别", [["name", "名称"], ["number", "编码"], ["rate", "汇率"]]],
-  ["auxItemsByClass", "辅助核算", [["_class", "类别"], ["number", "编码"], ["name", "名称"]]],
-  ["financeBalances", "财务初始余额", null],
-  ["cashflowBalances", "现金流量初始余额", [["name", "项目"], ["balance", "余额"], ["dc", "方向"]]],
-  ["cashflowItems", "现金流量项目", [["desc", "项目"]]],
-  ["currentAccounts", "往来科目", [["number", "代码"], ["name", "名称"]]],
-];
-const BD_CLASSES = { "1": "资产", "2": "负债", "3": "权益", "4": "成本", "5": "损益" };
-let bdState = { acct: null, payload: null, active: "accounts", filter: "" };
+function renderAccts() {
+  const q = state.filter.trim();
+  const items = (state.accounts || []).filter((a) => !q || `${a.number || ""}${a.name || ""}${a.acctId || ""}`.includes(q));
+  if (!items.length) { $("acctList").innerHTML = '<div class="empty">没有匹配的账套</div>'; return; }
+  $("acctList").innerHTML = items.map((a) => `
+    <div class="row" data-acct="${esc(a.acctId)}" aria-selected="${state.acct === String(a.acctId)}" title="${esc(a.name || "")}">
+      <span class="no num">${esc(a.number ?? "")}</span>
+      <span class="nm">${esc(a.name ?? "")}</span>
+      <span class="pd num">${esc(a.period ?? "")}</span>
+    </div>`).join("");
+}
+$("acctList").addEventListener("click", (ev) => {
+  const row = ev.target.closest(".row[data-acct]");
+  if (!row) return;
+  selectAccount(row.dataset.acct);
+});
+$("acctSearch").addEventListener("input", (ev) => { state.filter = ev.target.value; renderAccts(); });
 
-function bdAuxLabel(r) {
+async function selectAccount(acctId) {
+  state.acct = String(acctId);
+  renderAccts();
+  const a = (state.accounts || []).find((x) => String(x.acctId) === String(acctId));
+  $("acctName").textContent = (a && a.name) || "账套";
+  $("metaLine").innerHTML = '<span class="muted">正在进入账套…</span>';
+  $("pane").innerHTML = '<div class="empty">加载基础资料…</div>';
+  $("tabMeta").textContent = "";
+  try {
+    const data = await api(`/api/basedata?acct=${encodeURIComponent(acctId)}`);
+    state.bd = data.data; state.info = data.info || {};
+    renderMeta();
+    resetVoucherPeriod();
+    renderTab();
+  } catch (e) {
+    $("metaLine").innerHTML = "";
+    $("pane").innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
+function renderMeta() {
+  const i = state.info || {};
+  $("periodPill").textContent = i.CURPERIOD ? `期间 ${i.CURPERIOD}` : "";
+  const facts = [
+    ["账套 ID", i.DBID], ["企业 ID", i.companyCoid], ["业务日期", i.curDate],
+    ["管理员", i.adminRealName], ["服务剩余", i.siRecycleDateRemainingDay ? `${i.siRecycleDateRemainingDay} 天` : ""],
+  ];
+  $("metaLine").innerHTML = facts.filter(([, v]) => v !== undefined && v !== null && v !== "")
+    .map(([k, v]) => `<span>${k} <b class="num">${esc(v)}</b></span>`).join("");
+}
+
+function resetVoucherPeriod() {
+  const p = String((state.info && state.info.CURPERIOD) || "").replace(/[^0-9]/g, "");
+  const year = p.slice(0, 4);
+  state.vch.from = year ? year + "01" : "";
+  state.vch.to = p;
+  state.vch.page = 1;
+  $("vchFrom").value = state.vch.from;
+  $("vchTo").value = state.vch.to;
+}
+
+/* ---------- 标签页 ---------- */
+$("tabs").addEventListener("click", (ev) => {
+  const b = ev.target.closest("button[data-t]");
+  if (!b) return;
+  state.tab = b.dataset.t;
+  document.querySelectorAll("#tabs button").forEach((x) => x.setAttribute("aria-selected", x === b));
+  renderTab();
+});
+
+function renderTab() {
+  const tab = state.tab;
+  $("ptool").style.display = tab === "vch" ? "" : "none";
+  $("vchHint").textContent = "";
+  $("pfoot").textContent = "";
+  $("tabMeta").textContent = "";
+  if (tab === "vch") { loadVouchers(); return; }
+  if (!state.bd) return;
+  if (tab === "coa") renderCoa();
+  if (tab === "aux") renderAux();
+  if (tab === "init") renderInit();
+  if (tab === "other") renderOther();
+}
+
+/* ---------- 凭证 ---------- */
+$("vchQuery").addEventListener("click", () => {
+  state.vch.from = $("vchFrom").value.trim();
+  state.vch.to = $("vchTo").value.trim() || state.vch.from;
+  state.vch.page = 1;
+  loadVouchers();
+});
+$("vchPrev").addEventListener("click", () => { if (state.vch.page > 1) { state.vch.page -= 1; loadVouchers(); } });
+$("vchNext").addEventListener("click", () => { if (state.vch.page < state.vch.pages) { state.vch.page += 1; loadVouchers(); } });
+
+async function loadVouchers() {
+  if (!state.acct) return;
+  $("pane").innerHTML = '<div class="empty">加载凭证…</div>';
+  $("vchMeta").textContent = "";
+  try {
+    const q = new URLSearchParams({ acct: state.acct, from: state.vch.from, to: state.vch.to, page: String(state.vch.page) });
+    const d = await api(`/api/vouchers?${q}`);
+    state.vch.pages = d.pages || 1;
+    state.vch.records = d.records || 0;
+    state.vch.page = d.page || 1;
+    $("vchMeta").textContent = `共 ${state.vch.records} 张 · 本页借 ${money(d.totalDebit)} / 贷 ${money(d.totalCredit)}`;
+    $("vchPrev").disabled = state.vch.page <= 1;
+    $("vchNext").disabled = state.vch.page >= state.vch.pages;
+    $("vchHint").textContent = state.vch.records ? "" : "";
+    const rows = d.rows || [];
+    if (!rows.length) {
+      $("pane").innerHTML = '<div class="empty">该期间没有凭证</div>';
+      $("pfoot").textContent = `第 ${state.vch.page} / ${state.vch.pages} 页`;
+      return;
+    }
+    $("pane").innerHTML = `<table>
+      <thead><tr><th>日期</th><th>凭证字号</th><th>摘要</th><th class="r">借方合计</th><th class="r">贷方合计</th><th>制单人</th><th>状态</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr>
+        <td class="num">${esc(r.date)}</td>
+        <td class="num">${esc(r.voucherNo)}</td>
+        <td>${esc(r.explanation)}</td>
+        <td class="r num">${money(r.debit)}</td>
+        <td class="r num">${money(r.credit)}</td>
+        <td>${esc(r.userName)}</td>
+        <td>${r.checked ? '<span class="pill g">已审核</span>' : '<span class="pill">未审核</span>'}${r.posted ? ' <span class="pill b">已过账</span>' : ''}</td>
+      </tr>`).join("")}</tbody></table>`;
+    $("pfoot").textContent = `第 ${state.vch.page} / ${state.vch.pages} 页 · 每页 50 张`;
+  } catch (e) {
+    $("pane").innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
+}
+
+/* ---------- 科目 ---------- */
+function renderCoa() {
+  const rows = state.bd.accounts || [];
+  $("tabMeta").textContent = `${rows.length} 个科目（含下级）`;
+  $("pane").innerHTML = `<table>
+    <thead><tr><th>代码</th><th>名称</th><th>方向</th><th>级次</th><th>类别</th><th>辅助核算</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr>
+      <td class="num">${esc(r.number)}</td>
+      <td class="indent${Math.min(2, (r.level || 1) - 1)}">${esc(r.name)}</td>
+      <td>${esc(r.dcType)}</td>
+      <td class="num">${r.level}</td>
+      <td class="muted">${esc(r.groupName || "")}</td>
+      <td class="muted">${esc(auxLabel(r))}</td>
+    </tr>`).join("")}</tbody></table>`;
+  $("pfoot").textContent = `共 ${rows.length} 行`;
+}
+function auxLabel(r) {
   const parts = [];
   if (r.customerEnabled) parts.push("客户");
   if (r.supplierEnabled) parts.push("供应商");
@@ -249,210 +470,80 @@ function bdAuxLabel(r) {
   return parts.join("、");
 }
 
-function bdRows(key) {
-  const data = bdState.payload.data;
-  if (key === "accounts") {
-    return (data.accounts || []).map(r => ({
-      ...r,
-      _disp: "\u3000".repeat(Math.max(0, (r.level || 1) - 1)) + (r.name || ""),
-      _aux: bdAuxLabel(r),
-    }));
-  }
-  if (key === "auxItemsByClass") {
-    return Object.entries(data.auxItemsByClass || {}).flatMap(([, v]) =>
-      (v.rows || []).map(r => ({ ...r, _class: v.name })));
-  }
-  if (key === "financeBalances") {
-    const names = Object.fromEntries((data.accounts || []).map(a => [a.id, `${a.number} ${a.name}`]));
-    return Object.entries(data.financeBalances || {}).flatMap(([cid, rows]) =>
-      (rows || []).map(r => ({ _class: BD_CLASSES[cid] || cid, _name: names[r.accountId] || r.accountId, ...r })));
-  }
-  return data[key] || [];
+/* ---------- 辅助核算 ---------- */
+function renderAux() {
+  const groups = state.bd.auxItemsByClass || {};
+  const list = Object.values(groups).filter((g) => (g.rows || []).length);
+  const count = list.reduce((s, g) => s + g.rows.length, 0);
+  $("tabMeta").textContent = `${list.length} 类 · ${count} 个项目`;
+  if (!list.length) { $("pane").innerHTML = '<div class="empty">该账套未启用辅助核算</div>'; return; }
+  $("pane").innerHTML = `<table>
+    <thead><tr><th>类别</th><th>编码</th><th>名称</th></tr></thead>
+    <tbody>${list.map((g) => g.rows.map((r, i) => `<tr>
+      <td>${i === 0 ? `<b>${esc(g.name)}</b>` : ""}</td>
+      <td class="num">${esc(r.number)}</td>
+      <td>${esc(r.name)}</td>
+    </tr>`).join("")).join("")}</tbody></table>`;
+  $("pfoot").textContent = `共 ${count} 行`;
 }
 
-function bdCols(key) {
-  if (key === "financeBalances") return [["_class", "类别"], ["_name", "科目"], ["beginBalance", "期初余额"], ["dcType", "方向"]];
-  const view = BD_VIEWS.find(v => v[0] === key);
-  return view ? view[2] : [];
-}
-
-const BD_INFO_ROWS = [
-  ["myCompany", "企业"], ["DBID", "账套 ID"], ["companyCoid", "企业 ID"],
-  ["CURPERIOD", "当前期间"], ["curDate", "业务日期"], ["adminRealName", "管理员"],
-  ["isAdmin", "管理员权限"], ["siRecycleDateRemainingDay", "服务剩余天数"],
-  ["VchCount", "凭证数"], ["acctTotalNum", "账套数"],
-];
-
-function renderBdInfo(info) {
-  const dl = $("bdInfo");
-  dl.innerHTML = "";
-  if (!info) return;
-  for (const [key, label] of BD_INFO_ROWS) {
-    let v = info[key];
-    if (v === undefined || v === null || v === "") continue;
-    if (key === "isAdmin") v = v ? "是" : "否";
-    const dt = document.createElement("dt"); dt.textContent = label;
-    const dd = document.createElement("dd"); dd.textContent = String(v);
-    dl.append(dt, dd);
-  }
-}
-
-function renderBd() {
-  const payload = bdState.payload;
-  if (!payload) return;
-  $("bdCard").classList.remove("hidden");
-  renderBdInfo(payload.info);
-  $("bdTitle").textContent = `· ${payload.account.name || ""} (${payload.account.acctId})`;
-  const tabs = $("bdTabs");
-  tabs.innerHTML = "";
-  for (const [key, title] of BD_VIEWS) {
-    const c = payload.counts[key];
-    const count = typeof c === "number" ? c : Object.values(c || {}).reduce((a, b) => a + b, 0);
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.textContent = `${title} ${count}`;
-    btn.className = key === bdState.active ? "active" : "";
-    btn.addEventListener("click", () => { bdState.active = key; bdState.filter = ""; $("bdFilter").value = ""; renderBd(); });
-    tabs.appendChild(btn);
-  }
-  const cols = bdCols(bdState.active);
-  let rows = bdRows(bdState.active);
-  const q = bdState.filter.trim().toLowerCase();
-  if (q) rows = rows.filter(r => cols.some(([f]) => String(r[f] ?? "").toLowerCase().includes(q)));
-  const box = $("bdBody");
-  if (!rows.length) { box.innerHTML = '<div class="empty">暂无数据</div>'; return; }
-  const head = cols.map(([, label]) => `<th>${escapeHtml(label)}</th>`).join("");
-  const cell = (f, v) => f === "dc" ? ({ "1": "借", "-1": "贷", "0": "-" }[String(v)] ?? v) : (v ?? "");
-  const body = rows.slice(0, 500).map(r => `<tr>${cols.map(([f]) => `<td>${escapeHtml(cell(f, r[f]))}</td>`).join("")}</tr>`).join("");
-  const more = rows.length > 500 ? `<div class="muted" style="margin-top:8px">仅显示前 500 条，共 ${rows.length} 条</div>` : "";
-  box.innerHTML = `<div class="tablewrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${more}`;
-}
-
-let vchState = { acct: null, from: "", to: "", page: 1, pages: 1, records: 0 };
-
-function vchStatus(r) {
-  const parts = [];
-  parts.push(r.checked ? "已审核" : "未审核");
-  if (r.posted) parts.push("已过账");
-  return parts.join(" · ");
-}
-
-async function loadVouchers() {
-  if (!vchState.acct) return;
-  $("vchBody").innerHTML = '<div class="empty">加载凭证…</div>';
-  $("vchMeta").textContent = "";
-  try {
-    const q = new URLSearchParams({ acct: vchState.acct, from: vchState.from, to: vchState.to, page: String(vchState.page) });
-    const data = await api(`/api/vouchers?${q.toString()}`);
-    vchState.pages = data.pages || 1;
-    vchState.records = data.records || 0;
-    vchState.page = data.page || 1;
-    $("vchMeta").textContent = `共 ${vchState.records} 张 · 第 ${vchState.page}/${vchState.pages} 页 · 借 ${data.totalDebit ?? "-"} / 贷 ${data.totalCredit ?? "-"}`;
-    $("vchPrev").disabled = vchState.page <= 1;
-    $("vchNext").disabled = vchState.page >= vchState.pages;
-    const rows = data.rows || [];
-    if (!rows.length) { $("vchBody").innerHTML = '<div class="empty">该期间没有凭证</div>'; return; }
-    const head = ["日期", "凭证字号", "摘要", "借方合计", "贷方合计", "制单人", "状态"]
-      .map(t => `<th>${t}</th>`).join("");
-    const body = rows.map(r => `<tr>
-        <td>${escapeHtml(r.date ?? "")}</td>
-        <td>${escapeHtml(r.voucherNo ?? "")}</td>
-        <td>${escapeHtml(r.explanation ?? "")}</td>
-        <td style="text-align:right">${escapeHtml(r.debit ?? "")}</td>
-        <td style="text-align:right">${escapeHtml(r.credit ?? "")}</td>
-        <td>${escapeHtml(r.userName ?? "")}</td>
-        <td>${escapeHtml(vchStatus(r))}</td>
+/* ---------- 初始余额 ---------- */
+const CLASS_NAMES = { 1: "资产", 2: "负债", 3: "权益", 4: "成本", 5: "损益" };
+function renderInit() {
+  const names = Object.fromEntries((state.bd.accounts || []).map((a) => [a.id, `${a.number} ${a.name}`]));
+  const fin = state.bd.financeBalances || {};
+  const cash = state.bd.cashflowBalances || [];
+  let finRows = 0;
+  const finBlocks = Object.entries(fin).map(([cid, rows]) => {
+    const list = rows || [];
+    finRows += list.length;
+    if (!list.length) return "";
+    return `<tr class="grouphead"><td colspan="3">${esc(CLASS_NAMES[cid] || cid)}</td></tr>` +
+      list.map((r) => `<tr>
+        <td>${esc(names[r.accountId] || r.accountId)}</td>
+        <td class="r num">${money(r.beginBalance)}</td>
+        <td>${esc(r.dcType || "")}</td>
       </tr>`).join("");
-    $("vchBody").innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
-  } catch (e) {
-    $("vchBody").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
-    showAlert(e.message, "error", e.body && e.body.raw);
-  }
+  }).join("");
+  $("tabMeta").textContent = `财务 ${finRows} 行 · 现金流 ${cash.length} 行`;
+  $("pane").innerHTML = `<table>
+    <thead><tr class="sectitle"><th colspan="3">财务初始余额</th></tr>
+      <tr><th>科目</th><th class="r">期初余额</th><th>方向</th></tr></thead>
+    <tbody>${finBlocks}</tbody></table>
+    ${cash.length ? `<table>
+    <thead><tr class="sectitle"><th colspan="3">现金流量初始余额</th></tr>
+      <tr><th>项目</th><th class="r">余额</th><th>方向</th></tr></thead>
+    <tbody>${cash.map((r) => `<tr><td>${esc(r.name)}</td><td class="r num">${money(r.balance)}</td>
+      <td>${r.dc === 1 ? "借" : r.dc === -1 ? "贷" : "—"}</td></tr>`).join("")}</tbody></table>`
+    : '<div class="empty">该账套没有现金流量初始余额</div>'}`;
+  $("pfoot").textContent = `财务初始余额 ${finRows} 行 · 现金流量初始余额 ${cash.length} 行`;
 }
 
-function resetVouchers(acctId, curPeriod) {
-  const period = String(curPeriod || "").replace(/[^0-9]/g, "");
-  const year = period.slice(0, 4);
-  vchState = { acct: acctId, from: year ? year + "01" : "", to: period || "", page: 1, pages: 1, records: 0 };
-  $("vchCard").classList.remove("hidden");
-  $("vchFrom").value = vchState.from;
-  $("vchTo").value = vchState.to;
-  $("vchBody").innerHTML = "";
-  loadVouchers();
+/* ---------- 基础设置 ---------- */
+function renderOther() {
+  const bd = state.bd;
+  const words = bd.voucherWords || [];
+  const curs = bd.currencies || [];
+  const ca = bd.currentAccounts || [];
+  $("tabMeta").textContent = `凭证字 ${words.length} · 币别 ${curs.length} · 往来 ${ca.length}`;
+  $("pane").innerHTML = `
+    <table><thead><tr class="sectitle"><th colspan="3">凭证字</th></tr>
+      <tr><th>凭证字</th><th>名称</th><th>编号位数</th></tr></thead>
+      <tbody>${words.map((w) => `<tr><td><b>${esc(w.name)}</b></td><td>${esc(w.prefix || "")}</td><td class="num">${esc(w.digit ?? "")}</td></tr>`).join("")}</tbody></table>
+    <table><thead><tr class="sectitle"><th colspan="3">币别</th></tr>
+      <tr><th>名称</th><th>编码</th><th>汇率</th></tr></thead>
+      <tbody>${curs.map((c) => `<tr><td>${esc(c.name)}</td><td class="num">${esc(c.number || c.id || "")}</td><td class="num">${esc(c.rate ?? "")}</td></tr>`).join("")}</tbody></table>
+    <table><thead><tr class="sectitle"><th colspan="2">往来科目</th></tr>
+      <tr><th>代码</th><th>名称</th></tr></thead>
+      <tbody>${ca.map((c) => `<tr><td class="num">${esc(c.number)}</td><td>${esc(c.name)}</td></tr>`).join("")}</tbody></table>`;
+  $("pfoot").textContent = "";
 }
 
-async function loadBaseData(acctId) {
-  bdState = { acct: acctId, payload: null, active: "accounts", filter: "" };
-  $("bdCard").classList.remove("hidden");
-  $("bdTitle").textContent = "· 加载中…";
-  $("bdTabs").innerHTML = "";
-  $("bdBody").innerHTML = '<div class="empty">正在进入账套并读取基础资料…</div>';
-  document.querySelectorAll("#accounts tbody tr").forEach(tr => tr.classList.toggle("selected", tr.dataset.acct === String(acctId)));
-  try {
-    const data = await api(`/api/basedata?acct=${encodeURIComponent(acctId)}`);
-    bdState.payload = data;
-    renderBd();
-    resetVouchers(acctId, (data.info || {}).CURPERIOD);
-  } catch (e) {
-    $("bdTitle").textContent = "";
-    $("bdBody").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
-    showAlert(e.message, "error", e.body && e.body.raw);
-  }
-}
-
-$("bdFilter").addEventListener("input", (e) => { bdState.filter = e.target.value; renderBd(); });
-$("vchQuery").addEventListener("click", () => {
-  vchState.from = $("vchFrom").value.trim();
-  vchState.to = $("vchTo").value.trim() || vchState.from;
-  vchState.page = 1;
-  loadVouchers();
+/* ---------- 顶栏动作 ---------- */
+$("refreshBtn").addEventListener("click", () => {
+  clearAlert($("loginAlert"));
+  if (state.acct) selectAccount(state.acct); else loadAccounts();
 });
-$("vchPrev").addEventListener("click", () => { if (vchState.page > 1) { vchState.page -= 1; loadVouchers(); } });
-$("vchNext").addEventListener("click", () => { if (vchState.page < vchState.pages) { vchState.page += 1; loadVouchers(); } });
-$("accounts").addEventListener("click", (e) => {
-  const tr = e.target.closest("tr[data-acct]");
-  if (tr && tr.dataset.acct) loadBaseData(tr.dataset.acct);
-});
-
-async function boot() {
-  try {
-    const me = await api("/api/me");
-    showMain(me);
-  } catch {
-    $("loginView").classList.remove("hidden");
-    $("mainView").classList.add("hidden");
-  }
-}
-
-function showMain(me) {
-  $("loginView").classList.add("hidden");
-  $("mainView").classList.remove("hidden");
-  renderCorp(me.corp || {});
-  renderServices(me.services || {});
-  loadAccounts();
-}
-
-$("loginForm").addEventListener("submit", async (ev) => {
-  ev.preventDefault();
-  if (busy) return;
-  busy = true; clearAlert();
-  const btn = $("loginBtn"); btn.disabled = true; btn.textContent = "登录中…";
-  try {
-    const me = await api("/api/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ account: $("account").value.trim(), password: $("password").value }),
-    });
-    $("password").value = "";
-    showMain(me);
-  } catch (e) {
-    showAlert(e.message, "error", e.body && e.body.detail);
-  } finally {
-    busy = false; btn.disabled = false; btn.textContent = "登录";
-  }
-});
-
-$("refreshBtn").addEventListener("click", () => { clearAlert(); loadAccounts(); });
 $("logoutBtn").addEventListener("click", async () => {
   await api("/api/logout", { method: "POST" }).catch(() => {});
   location.reload();
