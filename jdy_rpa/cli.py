@@ -119,6 +119,10 @@ def cmd_basedata(args) -> int:
         return 0
     print(f"账套: {item.get('name')} ({item.get('acctId')})")
     for name, rows in data.items():
+        if isinstance(rows, dict):  # 财务初始余额按科目类别分组
+            counts = ", ".join(f"classId {k}: {len(v)}" for k, v in rows.items())
+            print(f"  {name}: {counts}")
+            continue
         print(f"  {name}: {len(rows)}")
         for row in rows[:3]:
             label = row.get("name") or row.get("desc") or row.get("number") or row.get("id") if isinstance(row, dict) else row

@@ -412,6 +412,16 @@ class JdyClient:
             data = self.fi(method, path, params=params)
             rows = (data or {}).get("rows") if isinstance(data, dict) else data
             out[name] = rows if rows is not None else data
+        # 财务初始余额：按科目类别（1资产 2负债 3权益 4成本 5损益）取
+        initial = {}
+        for class_id in (1, 2, 3, 4, 5):
+            data = self.fi(
+                "GET",
+                "/gl/v1/finance/balance",
+                params={"expand": "false", "classId": class_id, "showCur": "false"},
+            )
+            initial[str(class_id)] = (data or {}).get("rows") or []
+        out["financeBalances"] = initial
         return out
 
     # ---------- 会话持久化 ----------
