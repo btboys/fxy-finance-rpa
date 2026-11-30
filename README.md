@@ -1,5 +1,7 @@
 # jdy-rpa
 
+> 接口清单与字段说明见 [docs/JDY-API.md](docs/JDY-API.md)（工作台登录、进入云会计账套、基础资料、凭证、本地 HTTP API、CLI）。
+
 精斗云（jdy.com）工作台的无浏览器客户端：用 HTTP 复刻网页登录与业务会话，可直接嵌入 RPA 流程。
 
 ## 原理

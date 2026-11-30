@@ -1,0 +1,373 @@
+# 精斗云接口文档（实测版）
+
+> 所有接口均在本仓库代码中以纯 HTTP 复刻，调用示例来自真实账号实测（2026-11）。
+> 代码实现：`jdy_rpa/client.py`；CLI：`jdy_rpa/cli.py`；本地 HTTP 服务：`jdy_rpa/webapp.py`。
+
+## 0. 主机与凭据
+
+| 主机 | 用途 | 需要的凭据 |
+|---|---|---|
+| `service.jdy.com` | 工作台登录、企业/服务、服务入口 | `jdySessionId` + `jwt`（登录后下发，12h） |
+| `vip1-hz.jdy.com` | 云会计：多账套、账套内产品接口 | `userId` `ysSession` `dbId` `siId` `group` 等 cookie + 请求头 `app-token`（JSON Web Token） |
+| `sso.jdy.com` | 登录后的二次 SSO（`/mvc/service5/login?WbSession=…`） | `jdySessionId` |
+
+通用请求头：
+
+```
+User-Agent: Mozilla/5.0 … Chrome/157.0.0.0
+Accept: application/json, text/plain, */*
+Content-Type: application/json
+Referer: https://service.jdy.com/workbench/web/index.html   （工作台）
+         https://vip1-hz.jdy.com/mulAcct/dist/index.html    （多账套）
+ajax_flag: 1                                                 （vip 产品接口）
+```
+
+统一响应包裹：
+
+```json
+{"errcode":"0","description":"success","data":{…}}
+```
+
+部分接口（凭证列表等）用 `{"msg":"操作成功","data":{…}}`，代码里两者都做了兼容。
+
+已实测错误码：
+
+| code | 含义 | 出现场景 |
+|---|---|---|
+| `5002012008` | 账号不存在或密码错误 | 登录失败（24h 内 5 次锁 30 分钟） |
+| `1000202004` | failed to verified by secret | 用 vip cookie / app-token 调工作台接口 |
+| `3000003002` | 未登录或登录信息已过期 | app-token 与 dbId 不匹配、旧 ysSession 覆盖新会话 |
+| `3001013000` | 账套切换失败，请从工作台重新进入 | 未走 `enter → realEnter` 而直接调 `sys/v1/init` |
+| `1000302001` | Method Not Allowed / Not Found | 路径存在但方法不对，或子资源路径被当成 id |
+
+---
+
+## 1. 登录（service.jdy.com）
+
+### 1.1 打开登录页，拿基础 cookie
+
+```http
+GET https://service.jdy.com/workbench/web/account.html
+```
+
+下发 `tgw_l7_route`、`rec_id`、`browserId`（域 `.jdy.com`）；页面随后调用下面三个接口。
+
+### 1.2 灰度/机型
+
+```http
+POST /workbench/api/extension/gray/isGrayAccount
+{"account":"<账号>","browserId":"<cookie browserId>"}
+→ {"data":{"idc":"bj","type":1}}
+```
+
+### 1.3 系统参数（拿到 uqKey、判断是否需要验证码）
+
+```http
+GET /workbench/api/sso/system/parameter?_t=<ms>
+→ {"data":{"captchaType":0,"environment":0}}
+```
+
+`captchaType != 0` 时页面加载极验 `gt4.js`，纯 HTTP 不可继续。
+
+### 1.4 登录态探测
+
+```http
+GET /workbench/api/sso/oauth2/logonUser?ssoSessionId=&_t=<ms>
+→ {"errcode":"-1","description":"not logon"}     // 未登录
+```
+
+### 1.5 账号密码登录
+
+```http
+POST /workbench/api/sso/login/accountLogin
+{
+  "entityId": "d1fbd7882005aeef",
+  "name": "<账号>",
+  "password": "<RSA 密文 base64>",
+  "security": 1,
+  "sourceFrom": "302"
+}
+→ {"errcode":"0","data":{"uid":148866437,"workbenchCode":"sso…","twoFactorTipType":0,…}}
+```
+
+- RSA：JSEncrypt PKCS#1 v1.5，512-bit 公钥（`cdn.jdy.com/workbench/js/common.de7a8d04.js`）：
+
+  ```
+  MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBALKpc3cnc1xajtRgI7r08MCsLYzm2nEr5gOpLdDi0fcIF6PsGbHypTQ+45qvcqxsGVB16juhUj7NnUNhuqlh7FcCAwEAAQ==
+  ```
+
+- `entityId` 为前端常量 `clientId="d1fbd7882005aeef"`；随机 16 位 hex 服务端也接受。
+- 成功后 `Set-Cookie`：`jdySessionId`（12h）、`jwt`（12h）、`jdyAvatar`、`jdyProtocol_<hash>`。
+- `twoFactorTipType != 0` → 需要二次验证，纯密码登录不可继续。
+
+### 1.6 换取业务会话
+
+```http
+GET /workbench/api/sso/oauth2/authorize?redirectUrl=https%3A%2F%2Fservice.jdy.com%2Fworkbench%2Fweb%2Findex.html
+→ 302 /workbench/api/service/auth?jdyAuthCode=sso…&redirectUrl=…
+GET <该 Location>（不跟随）
+→ 302 https://service.jdy.com/workbench/web/index.html
+```
+
+`redirectUrl` 可换成别的地址（例如 vip 多账套页），但 vip 侧仍需自己的产品会话，不能只靠这一步。
+
+### 1.7 企业 / 服务
+
+```http
+GET  /workbench/api/service/corp/current?_t=<ms>
+→ {"data":{"type":0,"corpInfo":{"corpId":5747078,"corpName":"…","tid":…,"userId":…,"corpCertState":0,…}}}
+
+GET  /workbench/api/service/corp/list?_t=<ms>          // 多企业
+POST /workbench/api/service/servicelist/getown {"pageSize":20,"currentPage":1}
+POST /workbench/api/service/servicelist/getshare {"pageSize":20,"currentPage":1}
+GET  /workbench/api/service/service-code?corpId=<id>&_t=<ms>
+```
+
+服务项示例（云会计多账套plus）：
+
+```json
+{
+  "serviceName": "云会计多账套plus",
+  "serviceId": "7981492092436",
+  "accountId": "7981492092436",
+  "productTypeId": 102042,
+  "serviceType": 1,
+  "serviceTypeId": 20240123,
+  "productSaasId": 136299,
+  "productSaasName": "云会计多账套plus - 10账套",
+  "beginDate": "2025-10-08", "endDate": "2028-10-08",
+  "serviceStatus": 0, "residueDays": 678
+}
+```
+
+> 服务项没有 URL 字段，进入产品只能走 `service/enter`（见 §2）。
+
+---
+
+## 2. 进入云会计（vip1-hz）
+
+### 2.1 进服务入口（工作台生成票据）
+
+```http
+POST https://service.jdy.com/workbench/api/service/service/enter
+{"serviceId":"7981492092436"}
+→ {"data":{
+     "checkDevice":{…},"checkCorpCert":{…},"checkAnnouncement":{…},
+     "url":"https://service.jdy.com/workbench/api/service/service/realEnter?code=…&siIdEncry=…"
+   }}
+```
+
+### 2.2 跟随 302，拿到产品会话
+
+```http
+GET <data.url>            // 允许跟随
+→ 302 https://vip1-hz.jdy.com/acct/user/start.do?siId=…&logonName=…&userId=…&jdyTicket=…
+→ 302 …/acct/user/start.do?jdyTicket=…&sso=1
+→ 302 /mulAcct/dist/index.html?dbid=<accountId>…
+```
+
+途中 `Set-Cookie`：`app-token`（JWT）、`ysSession`、`authCode`、`grp`、`group`、`serviceType`。
+
+`app-token` 载荷：
+
+```json
+{"ext":{"shareKey":"db.shard3","userId":351064695},
+ "grp":"ns-v3-fi-g4","exp":1796039075,
+ "aid":"7981492092436","iat":1796010275}
+```
+
+### 2.3 账套切换 / 产品初始化
+
+```http
+POST /acct/employee.do?m=findCurrentEmp            // 下发 dbId / siId / group
+POST /jdy-fi/<acctId>/sys/v1/init  {}
+→ {"errcode":0,"data":true}
+```
+
+进入指定账套（多账套里的某一个）需要：
+
+```http
+POST /auth/exchangeToken  {"authCode":"<cookie authCode>"}
+→ {"data":{"access_token":"…","refresh_token":"…","expires_in":…}}
+
+GET  /user/start?siId=<acctId>&companycoid=<父 dbId>&site=SITE_MAIN&activeCode=AK_V4
+     &isAcct=1&jsa=1&logonName=<u账号>&buId=<buId>&isHangxin=false
+→ 302 /accounting/index.html?dbid=<acctId>…
+
+POST /auth/refresh {"refresh_token":"…"}
+→ {"data":{"access_token":"…","refresh_token":"…"}}
+```
+
+之后所有产品接口前缀 `https://vip1-hz.jdy.com/jdy-fi/<acctId>/…`，请求头 `app-token: <refresh 后的 access_token>`。
+
+> 进账套前要清掉继承的 `ysSession/app-token/dbId/siId/authCode/group/grp/serviceType`，
+> 否则旧 cookie 与新下发会话同名不同域，服务端读到旧值 → `3000003002`。
+
+### 2.4 账套列表（多账套）
+
+```http
+POST https://vip1-hz.jdy.com/acct/bu.do?m=list
+Content-Type: application/x-www-form-urlencoded
+productType=acct_v4
+→ {"msg":"操作成功","data":{
+     "records":10,"total":1,"page":1,
+     "items":[{"buId":"100002","acctId":"79434914931206","dbid":"79434914931206",
+               "number":"KH002","name":"山东问云机械有限公司（新）",
+               "currentYear":"2024","currentPeriod":"12",
+               "modifyName":"文","modifyTime":"2025-10-09 09:06:26.768",
+               "url":"/user/start?siId=79434914931206&companycoid=7981492092436&…"}]}}
+```
+
+`total` 是页数，总条数看 `records`。
+
+---
+
+## 3. 账套基本信息
+
+```http
+GET https://vip1-hz.jdy.com/basedata/initParams?m=getSystemParams
+app-token: <token>
+→ {"msg":"操作成功","data":{
+     "DBID":"79416915946985","companyCoid":"7981492092436",
+     "myCompany":"福州四道菜餐饮管理有限公司",
+     "CURPERIOD":202601,"curDate":"2026-11-30",
+     "adminRealName":"文","isAdmin":true,
+     "siRecycleDateRemainingDay":858,"VchCount":0,"acctTotalNum":10,
+     "CURRENCY":"RMB","enableItem":…,"enableQty":…,"enableCur":…
+   }}
+```
+
+字段说明（界面用到的）：
+
+| 字段 | 含义 |
+|---|---|
+| `DBID` | 账套 ID |
+| `companyCoid` | 企业 ID（多账套父 ID） |
+| `CURPERIOD` | 当前会计期间，如 `202601` |
+| `curDate` | 业务日期 |
+| `adminRealName` / `isAdmin` | 管理员姓名 / 是否有管理员权限 |
+| `siRecycleDateRemainingDay` | 服务剩余天数 |
+| `VchCount` | 本期凭证数 |
+| `acctTotalNum` | 账套总数 |
+
+---
+
+## 4. 基础资料（前缀 `/jdy-fi/<acctId>`）
+
+全部为 `GET`，需头 `app-token`。
+
+| 资料 | 路径 | 实测 | 说明 |
+|---|---|---|---|
+| 科目（全层级） | `/bs/v1/account/list?expand=true` | 273 条 | 不加 `expand` 只回一级（67 条）；`?parentId=<id>` 回下级 |
+| 科目类别 | `/bs/v1/account-class` | 5 条 | 资产/负债/权益/成本/损益 |
+| 凭证字 | `/bs/v1/vch-group` | 1 条 | `name:"记"`, `prefix:"记账凭证"`, `digit:1` |
+| 币别 | `/bs/v1/currency` | 1–30 条 | `id/name/number/rate` |
+| 辅助核算项目 | `/gl/v1/item/page?page=1&rows=500&itemClassId=<1..6>` | 按类别 | 行内含 `itemClassName`（1 客户 / 2 职员 / 5 供应商 / 6 部门，以接口返回为准） |
+| 财务初始余额 | `/gl/v1/finance/balance?expand=false&classId=<1..5>&showCur=false` | 32/12/5/5/13 | 行含 `accountId/beginBalance/beginBalanceFor/dc/dcType/…` |
+| 现金流量初始余额 | `/bs/v1/cash-flow` | 25–36 条 | 行含 `reportItem/name/balance/dc/order/…` |
+| 现金流量项目树 | `/rpt/v1/cashflow/item` | 3 棵顶级 | 经营/投资/筹资 |
+| 往来科目 | `/gl/v1/current-account` | 6 条 | `number/name/fullName` |
+| 科目类别字典 | `/bs/v1/account-class` | 5 条 | 同上 |
+
+科目行（节选）：
+
+```json
+{
+  "id":"134007241749910","number":"1001","name":"库存现金","level":1,
+  "detail":true,"parentId":"0","dc":1,"dcType":"借",
+  "groupName":"流动资产","itemClassId":"0","itemClassName":"",
+  "cur":["RMB"],"cash":true,
+  "customerEnabled":false,"supplierEnabled":false,"departmentEnabled":false,
+  "employeeEnabled":false,"inventoryEnabled":false,"projectEnabled":false,
+  "cashFlowInItem":"","cashFlowInName":"","cashFlowOutItem":"","cashFlowOutName":""
+}
+```
+
+`level` 决定缩进；`detail=false` 表示该科目有下级；`itemClassId>0` 或 `*Enabled` 表示启用辅助核算。
+
+---
+
+## 5. 凭证列表
+
+```http
+GET https://vip1-hz.jdy.com/jdy-fi/<acctId>/gl/v1/voucher/list
+    ?page=1&pageSize=50&sidx=date&sord=asc&dateType=1&groupId=0
+    &vchNumber=&status=&voucherSource=0&explanation=&remarkType=0&remark=
+    &accountId=&itemClassId=0&itemId=0&currency=
+    &fromAmount=&toAmount=&fromAmountFor=&toAmountFor=
+    &userName=&checkName=&isCur=1&isQtyaux=1
+    &fromPeriod=202501&toPeriod=202512
+    &queryString=&voucherAccountItem=false
+app-token: <token>
+```
+
+必填：`fromPeriod`、`toPeriod`（`YYYYMM`）；其余可留空默认值。
+
+响应：
+
+```json
+{
+  "rows":[{
+    "groupId":"359357763438037","groupName":"记","number":"1","voucherNo":"记-1",
+    "date":"2025-01-31","yearPeriod":202501,
+    "debitTotal":"220218.52","creditTotal":"220218.52",
+    "explanation":"销售商品","userName":"柯清华","checked":0,"checkName":"","posted":true,
+    "entries":[{"accountName":"1122_0019 应收账款_…","dc":1,"amount":"210218.52","amountFor":"210218.52"}]
+  }],
+  "records":267,"totalPage":6,"page":1,
+  "totalDebit":"8235151.46","totalCredit":"8235151.46",
+  "recycleSize":0
+}
+```
+
+- `records` 总张数，`totalPage` 总页数；`totalDebit/totalCredit` 是**当前页**合计。
+- `checked: 0/1` 未审核/已审核；`posted` 已过账。
+
+---
+
+## 6. 本仓库的 HTTP 服务（本地 `127.0.0.1:8765`）
+
+会话：登录成功下发 `HttpOnly` cookie `jdy_sid`；服务端内存保存 `JdyClient`（含全部 jdy cookie / token）。
+启动时若 cookie 文件有效会 `restore_session()` 免登录。
+
+| 方法 | 路径 | 入参 | 返回 |
+|---|---|---|---|
+| POST | `/api/login` | `{"account","password"}` | `{corp, services}`，下发 `jdy_sid` |
+| GET | `/api/me` | — | `{corp, services}`；无会话但 cookie 文件有效时自动恢复并下发 sid |
+| GET | `/api/accounts` | — | `{accounts:{total, items:[{acctId,number,name,year,period,modifyName,modifyTime}]}}`；产品会话缺失时抛 409 并附 `raw` 服务项 |
+| GET | `/api/basedata` | `?acct=<acctId>` | `{account, info, counts, data}`，`data` 含 §4 十项 + `auxItemsByClass` / `financeBalances` |
+| GET | `/api/vouchers` | `?acct=&from=&to=&page=` | `{records, pages, page, totalDebit, totalCredit, rows:[…]}`（行已归一化） |
+| POST | `/api/logout` | — | 清除会话 |
+
+错误约定：`401` 未登录，`409` 产品/账套会话不可用（`raw` 带原始服务项或错误体），`502` 上游接口错误（`code` 为 jdy 错误码）。
+
+并发：会话内 `threading.Lock` 串行化 `basedata/vouchers`，`open_account()` 同账套 5 分钟内复用入口，避免重叠进入互相顶掉 VIP 会话。
+
+---
+
+## 7. CLI（同一套能力）
+
+```bash
+# 登录并保存 cookie（权限 600）
+JDY_PASSWORD='***' python3 -m jdy_rpa login --account 18676037292
+
+python3 -m jdy_rpa whoami
+python3 -m jdy_rpa services --shared
+python3 -m jdy_rpa accounts                      # 账套列表（无产品会话时自动进入云会计）
+python3 -m jdy_rpa basedata --acct 79434914931206        # 基础资料摘要
+python3 -m jdy_rpa basedata --acct 79434914931206 --json # 完整 JSON
+python3 -m jdy_rpa web --port 8765               # 本地界面
+python3 -m jdy_rpa desktop                       # 桌面窗口（需 pywebview）
+```
+
+环境变量：`JDY_ACCOUNT` / `JDY_PASSWORD`、`JDY_COOKIE_FILE`（工作台 cookie）、`JDY_COOKIE_JAR`（桌面端默认落盘位置）、`JDY_VIP_COOKIE`（云会计 cookie 调试夹具）、`JDY_VIP_APP_TOKEN`。
+
+---
+
+## 8. 已知边界
+
+1. `captchaType != 0` 时需接极验，当前未实现。
+2. 账号开启二次验证（`twoFactorTipType != 0`）无法纯 HTTP 登录。
+3. 同一账号的 VIP 会话会被新的 `enter` 顶掉；不要用多个客户端会话同时操作同一个账套。
+4. `app-token` 与 `dbId` 必须匹配（`aid` 声明），跨账套直接调 `sys/v1/init` 会 `3001013000`。
+5. 凭证列表 `pageSize` 上限未测；本仓库用 50/页。
