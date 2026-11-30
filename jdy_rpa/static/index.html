@@ -100,6 +100,7 @@
 
     <div class="card hidden" id="bdCard">
       <h2>基础资料 <span class="muted" id="bdTitle"></span></h2>
+      <dl class="kv" id="bdInfo" style="margin-bottom:16px"></dl>
       <div class="tabs" id="bdTabs"></div>
       <input class="bdfilter" id="bdFilter" type="text" placeholder="筛选…" autocomplete="off">
       <div id="bdBody"></div>
@@ -237,10 +238,32 @@ function bdCols(key) {
   return view ? view[2] : [];
 }
 
+const BD_INFO_ROWS = [
+  ["myCompany", "企业"], ["DBID", "账套 ID"], ["companyCoid", "企业 ID"],
+  ["CURPERIOD", "当前期间"], ["curDate", "业务日期"], ["adminRealName", "管理员"],
+  ["isAdmin", "管理员权限"], ["siRecycleDateRemainingDay", "服务剩余天数"],
+  ["VchCount", "凭证数"], ["acctTotalNum", "账套数"],
+];
+
+function renderBdInfo(info) {
+  const dl = $("bdInfo");
+  dl.innerHTML = "";
+  if (!info) return;
+  for (const [key, label] of BD_INFO_ROWS) {
+    let v = info[key];
+    if (v === undefined || v === null || v === "") continue;
+    if (key === "isAdmin") v = v ? "是" : "否";
+    const dt = document.createElement("dt"); dt.textContent = label;
+    const dd = document.createElement("dd"); dd.textContent = String(v);
+    dl.append(dt, dd);
+  }
+}
+
 function renderBd() {
   const payload = bdState.payload;
   if (!payload) return;
   $("bdCard").classList.remove("hidden");
+  renderBdInfo(payload.info);
   $("bdTitle").textContent = `· ${payload.account.name || ""} (${payload.account.acctId})`;
   const tabs = $("bdTabs");
   tabs.innerHTML = "";

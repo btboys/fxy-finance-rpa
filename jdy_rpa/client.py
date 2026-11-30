@@ -393,6 +393,21 @@ class JdyClient:
             raise JdyError(data.get("description") or data.get("msg") or "账套接口错误", str(data.get("errcode")), data)
         return data.get("data")
 
+    def account_info(self) -> dict:
+        """账套基本信息：GET /basedata/initParams?m=getSystemParams（需已 open_account）。"""
+        if not getattr(self, "_fi_base", None):
+            raise VipAuthError("尚未进入账套，请先调用 open_account()")
+        resp = self.s.get(
+            VIP_HOST + "/basedata/initParams",
+            params={"m": "getSystemParams"},
+            headers={**self._fi_headers, "app-token": self._fi_token},
+            timeout=self.timeout,
+        )
+        body = resp.json()
+        if body.get("msg") not in (None, "操作成功"):
+            raise JdyError(body.get("msg") or "账套信息读取失败", payload=body)
+        return body.get("data") or {}
+
     def base_data(self) -> dict:
         """基础资料：科目 / 科目类别 / 凭证字 / 币别 / 辅助核算 / 现金流量项目 / 往来科目。"""
         kinds = {
