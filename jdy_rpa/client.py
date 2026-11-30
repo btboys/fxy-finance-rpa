@@ -283,15 +283,31 @@ class JdyClient:
     def enter_cloud_accounting(self, product_type: str = ACCT_PRODUCT) -> dict:
         """工作台服务入口 -> 云会计产品会话 -> 账套列表。
 
-        入口字段以真实企业返回为准；拿不到时把服务项原样抛出，便于补齐映射。
+        链路（抓包确认）：
+            POST /workbench/api/service/service/enter {"serviceId": <accountId>}
+              -> data.url = /api/service/service/realEnter?code=...&siIdEncry=...
+            GET  data.url（跟随 302）-> vip1-hz set-cookie app-token / ysSession / authCode
+            POST /acct/employee.do?m=findCurrentEmp -> set-cookie dbId / siId
+            POST /acct/bu.do?m=list -> 账套
         """
         item = self.cloud_service()
         if not item:
             raise VipAuthError("当前企业未开通云会计/进销存服务")
-        url = _first_url(item)
+        service_id = item.get("serviceId") or item.get("accountId")
+        if not service_id:
+            raise VipAuthError("服务项缺少 serviceId", payload=item)
+        data = self.api("POST", "/workbench/api/service/service/enter", {"serviceId": str(service_id)}) or {}
+        url = data.get("url")
         if not url:
-            raise VipAuthError("服务项缺少入口 URL", payload=item)
-        self.s.get(url, allow_redirects=True, timeout=self.timeout)
+            raise VipAuthError("进入服务未返回入口地址", payload=data)
+        self.get(url, allow_redirects=True)  # 落到 vip1-hz，拿到产品会话 cookie
+        if not self.s.cookies.get("app-token"):
+            raise VipAuthError("进入服务后未获得 app-token", payload=data)
+        self.post(
+            VIP_HOST + "/acct/employee.do?m=findCurrentEmp",
+            headers={"X-Requested-With": "XMLHttpRequest", "Referer": VIP_HOST + "/mulAcct/dist/index.html"},
+            raise_on_error=False,
+        )
         return self.vip_accounts(product_type)
 
     # ---------- 会话持久化 ----------

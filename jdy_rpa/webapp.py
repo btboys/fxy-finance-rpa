@@ -30,6 +30,7 @@ COOKIE_JAR = os.environ.get("JDY_COOKIE_JAR")
 SESSIONS: dict[str, dict] = {}
 LOCK = threading.Lock()
 COOKIE_NAME = "jdy_sid"
+RESTORED_SID: str | None = None
 
 
 def _new_client() -> JdyClient:
@@ -42,6 +43,23 @@ def _new_client() -> JdyClient:
     if vip_cookie:
         client.import_vip_cookie(vip_cookie)
     return client
+
+
+def restore_session() -> None:
+    """启动时用落盘 cookie 恢复上次登录（免登录）。"""
+    global RESTORED_SID
+    if RESTORED_SID:
+        return
+    client = _new_client()
+    try:
+        corp = client.corp_current()
+    except Exception:  # noqa: BLE001 - 无会话/网络失败都视为未登录
+        return
+    info = (corp or {}).get("corpInfo") or {}
+    sid = secrets.token_urlsafe(24)
+    with LOCK:
+        SESSIONS[sid] = {"client": client, "services": _services_payload(client), "account": info.get("userName")}
+        RESTORED_SID = sid
 
 
 def _corp_payload(client: JdyClient) -> dict:
@@ -140,13 +158,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, body, "text/html; charset=utf-8")
             return
         if path == "/api/me":
-            _, sess = self._session()
+            sid, sess = self._session()
+            cookie = None
+            if not sess and RESTORED_SID and RESTORED_SID in SESSIONS:
+                sid, sess = RESTORED_SID, SESSIONS[RESTORED_SID]
+                cookie = f"{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax"
             if not sess:
                 self._json(HTTPStatus.UNAUTHORIZED, {"error": "未登录"})
                 return
             client: JdyClient = sess["client"]
             try:
-                self._json(HTTPStatus.OK, {"corp": _corp_payload(client), "services": sess["services"]})
+                self._json(HTTPStatus.OK, {"corp": _corp_payload(client), "services": sess["services"]}, cookie=cookie)
             except JdyError as e:
                 self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e), "code": e.code})
             return
@@ -215,6 +237,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_server(host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
+    restore_session()
     return ThreadingHTTPServer((host, port), Handler)
 
 

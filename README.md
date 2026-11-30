@@ -81,8 +81,16 @@ python3 -m jdy_rpa web --port 8765     # 打开 http://127.0.0.1:8765
   需要**云会计产品会话**：cookie `userId` / `ysSession` / `dbId` / `siId` 等 + 请求头 `app-token`（JWT，`ext.shareKey=db.share3`）。
   返回 `{msg:"操作成功", data:{records, items:[{acctId, dbid, number, name, currentYear, currentPeriod, modifyName, modifyTime, url}]}}`。
 - 无产品会话时 `GET /api/accounts` 返回 `409`，页面显示“当前登录会话没有云会计账套权限”。
-- 自动进入云会计：`GET /api/accounts` 在 `VipAuthError` 时自动降级调用 `JdyClient.enter_cloud_accounting()`——取工作台服务项的入口 URL 跟随 SSO 后再取账套；CLI `accounts` 同样降级。
-  服务项字段以真实企业返回为准；缺入口 URL 时会把原始服务项抛到页面/响应里，便于一次性补齐映射。
+- 自动进入云会计（抓包确认的真实链路，`JdyClient.enter_cloud_accounting()`）：
+  ```
+  POST service.jdy.com/workbench/api/service/service/enter   {"serviceId": "<accountId>"}
+       -> data.url = /workbench/api/service/service/realEnter?code=..&siIdEncry=..
+  GET  data.url（跟随 302）      -> vip1-hz Set-Cookie: app-token / ysSession / authCode / serviceType
+  POST vip1-hz/acct/employee.do?m=findCurrentEmp -> Set-Cookie: dbId / siId / group
+  POST vip1-hz/acct/bu.do?m=list {"productType":"acct_v4"} -> 账套
+  ```
+  服务项只需 `serviceId`（= `accountId` = `dbId`）；`GET /api/accounts` 遇到 `VipAuthError` 自动走这条链路，CLI `accounts` 同样降级。
+- 免登录：桌面端登录成功后 cookie 落盘，下次启动 `restore_session()` 直接恢复企业/服务/账套。
 
 调试/运维夹具（非登录流程，直接复用已有云会计会话）：
 
