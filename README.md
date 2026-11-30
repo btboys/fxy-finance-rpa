@@ -167,3 +167,13 @@ POST /jdy-fi/<acctId>/sys/v1/init            -> 账套初始化
 | 往来科目 | `GET /gl/v1/current-account` | 6 条 |
 
 进账套前会清理继承来的 `ysSession/app-token/dbId/siId` 等旧 cookie，否则实时会话与旧 cookie 冲突，接口返回 `3000003002 未登录或登录信息已过期`。
+
+### 基础资料接口
+
+```
+GET /api/basedata?acct=<账套ID>
+-> {account:{acctId,name}, counts:{...}, data:{accounts, accountClasses, voucherWords, currencies,
+    auxClasses, auxItems, financeBalances, cashflowBalances, cashflowItems, currentAccounts}}
+```
+
+界面上点击账套行即调用该接口并渲染 10 类基础资料（带条数、关键字筛选、标签切换）；CLI `basedata --acct` 取同一份数据。
