@@ -124,4 +124,5 @@ pwsh packaging/build_windows.ps1
 
 - macOS：右键 → 打开，或 `xattr -dr com.apple.quarantine /Applications/JdyRpa.app`；正式分发需 Developer ID 签名 + 公证。
 - Windows：SmartScreen「更多信息 → 仍要运行」；正式分发建议代码签名；`packaging/windows_installer.iss` 可配 Inno Setup 出安装包。
-- CI：`.github/workflows/desktop.yml` 在 tag 推送时同时产出 macOS zip 与 Windows exe。
+- CI：`.github/workflows/desktop.yml`（手动 `gh workflow run desktop.yml` 或 push tag）在真实 macOS/Windows runner 上构建并自测，产物 `JdyRpa-macos.zip`、`JdyRpa.exe`、`JdyRpa-Setup-<ver>.exe`。
+  自测即 `--self-test`：起服务 → 校验静态页含登录表单 → `/api/me` 返回 401 → 写 `%TEMP%/jdyrpa-selftest.json` → 退出码判定。
