@@ -1,5 +1,6 @@
 import React from "react";
 import { Avatar, Card, Col, Row, Space, Tag, Typography } from "antd";
+import { BRAND } from "./brand.js";
 
 const PLATFORMS = [
   { key: "nmy", name: "柠檬云", color: "#5BB85C", off: true },
@@ -14,7 +15,7 @@ export default function Home({ onJdy }) {
     <>
       <Typography.Title level={4} style={{ marginTop: 0 }}>旧账导入</Typography.Title>
       <Typography.Paragraph type="secondary">
-        选择来源平台。精斗云支持账号授权后批量直连导入；其余平台请在纷析云网页端使用文件导入。
+        选择来源平台。精斗云支持账号授权后批量直连导入；其余平台请在{BRAND}网页端使用文件导入。
       </Typography.Paragraph>
       <Row gutter={[12, 12]}>
         {PLATFORMS.map((p) => (

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Button, Layout, Space, Typography } from "antd";
 import { api } from "./api.js";
+import { APP_NAME, BRAND } from "./brand.js";
 import Home from "./Home.jsx";
 import JdyBatch from "./JdyBatch.jsx";
 
@@ -20,9 +21,9 @@ export default function App() {
         display: "flex", alignItems: "center", background: "#fff",
         borderBottom: "1px solid #e2e4e9", paddingInline: 20, height: 48, lineHeight: "48px",
       }}>
-        <Typography.Text strong style={{ fontSize: 14 }}>纷析云旧账导入</Typography.Text>
+        <Typography.Text strong style={{ fontSize: 14 }}>{APP_NAME}</Typography.Text>
         <Typography.Text type="secondary" style={{ fontSize: 12, marginLeft: 10 }}>
-          从主流财务软件迁移旧账数据到纷析云
+          从主流财务软件迁移旧账数据到{BRAND}
         </Typography.Text>
         <span style={{ flex: 1 }} />
         {hasWorkbench && (

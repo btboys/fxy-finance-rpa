@@ -17,7 +17,7 @@ import webbrowser
 
 from .webapp import make_server
 
-WINDOW_TITLE = "纷析云旧账导入"
+WINDOW_TITLE = os.environ.get("FXY_BRAND_NAME", "纷析云") + "旧账导入"
 
 
 def _free_port() -> int:
@@ -45,7 +45,7 @@ def self_test() -> int:
     result = {"port": port}
     try:
         html = urllib.request.urlopen(base + "/", timeout=10).read().decode("utf-8")
-        result["html_ok"] = "纷析云旧账导入" in html and 'id="root"' in html
+        result["html_ok"] = "旧账导入" in html and 'id="root"' in html
         wb = urllib.request.urlopen(base + "/workbench.html", timeout=10).read().decode("utf-8")
         result["workbench_ok"] = "loginForm" in wb
         try:

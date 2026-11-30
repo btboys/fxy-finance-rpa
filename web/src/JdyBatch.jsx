@@ -3,6 +3,7 @@ import {
   Alert, Button, Card, Form, Input, Select, Space, Steps, Table, Tag, Typography, message,
 } from "antd";
 import { api } from "./api.js";
+import { BRAND } from "./brand.js";
 
 const STANDARDS = [
   ["SMALL_BUSINESS", "小企业会计准则"],
@@ -50,7 +51,7 @@ export default function JdyBatch({ onBack }) {
       const d = await api.fxyLogin(v);
       localStorage.setItem("fxy.base", d.baseUrl);
       setFxy(d);
-      message.success("纷析云账号授权成功");
+      message.success(`${BRAND}账号授权成功`);
     } catch (e) { message.error(e.message); }
     finally { setLoad("fxy", false); }
   };
@@ -133,16 +134,16 @@ export default function JdyBatch({ onBack }) {
       <Typography.Link onClick={onBack}>← 返回平台选择</Typography.Link>
       <Typography.Title level={4}>金蝶精斗云 · 批量导入</Typography.Title>
       <Typography.Paragraph type="secondary">
-        精斗云是旧账来源之一。授权纷析云账号 → 登录精斗云 → 勾选账套批量导入，每个账套将在纷析云创建新账套并导入科目与全部期间凭证。
+        精斗云是旧账来源之一。授权{BRAND}账号 → 登录精斗云 → 勾选账套批量导入，每个账套将在{BRAND}创建新账套并导入科目与全部期间凭证。
       </Typography.Paragraph>
 
       <Steps
         size="small" style={{ marginBottom: 16 }}
         current={fxy ? (jdy ? 2 : 1) : 0}
-        items={[{ title: "授权纷析云账号" }, { title: "登录精斗云" }, { title: "选择账套批量导入" }]}
+        items={[{ title: `授权${BRAND}账号` }, { title: "登录精斗云" }, { title: "选择账套批量导入" }]}
       />
 
-      <Card size="small" title="1 · 授权纷析云账号" style={{ marginBottom: 12 }}>
+      <Card size="small" title={`1 · 授权${BRAND}账号`} style={{ marginBottom: 12 }}>
         {fxy ? (
           <Space>
             <Tag color="success">已授权</Tag>
