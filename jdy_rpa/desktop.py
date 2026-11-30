@@ -17,7 +17,7 @@ import webbrowser
 
 from .webapp import make_server
 
-WINDOW_TITLE = "精斗云账套"
+WINDOW_TITLE = "纷析云旧账导入"
 
 
 def _free_port() -> int:

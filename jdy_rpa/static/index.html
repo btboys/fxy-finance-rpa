@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>精斗云账套</title>
+<title>纷析云旧账导入</title>
 <style>
   :root {
     --bg: #F5F6F8; --side: #EEEFF2; --card: #FFFFFF; --line: #E2E4E9;
@@ -183,8 +183,8 @@
 
 <div id="loginView" class="login-wrap">
   <div class="login-card">
-    <div class="login-brand"><b>精斗云账套</b><span>云会计多账套plus</span></div>
-    <h1>登录工作台</h1>
+    <div class="login-brand"><b>纷析云旧账导入</b><span>精斗云工作台</span></div>
+    <h1>登录精斗云工作台</h1>
     <p class="sub">账号密码只在服务端使用，不下发浏览器</p>
     <div id="loginAlert" class="alert"></div>
     <form id="loginForm">
@@ -196,13 +196,13 @@
       </label>
       <button class="btn pri block" id="loginBtn" type="submit">登录</button>
     </form>
-    <button class="btn block" id="impFromLogin" type="button" style="margin-top:10px">旧账导入（批量）</button>
+    <button class="btn block" id="impFromLogin" type="button" style="margin-top:10px">← 返回旧账导入</button>
   </div>
 </div>
 
 <div id="appView" class="app hidden">
   <div class="titlebar">
-    <b>精斗云账套</b><span class="sep">—</span><span class="muted" id="svcName">云会计多账套plus</span>
+    <b>纷析云旧账导入</b><span class="sep">—</span><span class="muted" id="svcName">精斗云工作台</span>
     <span class="sp">
       <button class="btn" id="impFromApp" type="button">旧账导入</button>
       <input id="acctSearch" class="search" placeholder="搜索账套" autocomplete="off">
@@ -261,9 +261,10 @@
 
 <div id="importView" class="imp hidden">
   <div class="imp-bar">
-    <button class="btn" id="impBack" type="button">← 返回</button>
-    <b>旧账导入</b>
+    <b>纷析云旧账导入</b>
     <span class="muted" style="font-size:12px">从主流财务软件迁移旧账数据到纷析云</span>
+    <span class="grow"></span>
+    <button class="btn hidden" id="impWorkbench" type="button">精斗云工作台 →</button>
   </div>
   <div class="imp-body">
     <div id="impGrid">
@@ -282,8 +283,9 @@
 
     <div id="impBatch" class="hidden">
       <div class="imp-head">
+        <p style="margin:0 0 6px"><a href="javascript:void 0" id="impBatchBack" style="color:var(--blue-ink)">← 返回平台选择</a></p>
         <h1>金蝶精斗云 · 批量导入</h1>
-        <p>授权纷析云账号 → 登录精斗云 → 勾选账套批量导入。每个账套将在纷析云创建新账套并导入科目与全部期间凭证。</p>
+        <p>精斗云是旧账来源之一。授权纷析云账号 → 登录精斗云 → 勾选账套批量导入，每个账套将在纷析云创建新账套并导入科目与全部期间凭证。</p>
       </div>
       <div id="impAlert" class="alert"></div>
 
@@ -425,7 +427,13 @@ $("loginForm").addEventListener("submit", async (ev) => {
 });
 
 async function boot() {
-  try { enterApp(await api("/api/me")); } catch { /* 未登录 */ }
+  // 主入口是旧账导入；精斗云工作台登录态仅用于「工作台」入口按钮
+  showView("importView");
+  try {
+    state.me = await api("/api/me");
+    $("impWorkbench").classList.remove("hidden");
+  } catch { /* 未登录精斗云 */ }
+  await openImport();
 }
 
 /* ---------- 应用 ---------- */
@@ -439,7 +447,7 @@ function enterApp(me) {
   $("avatar").textContent = (corp.corpName || "精").slice(0, 1);
   $("certPill").textContent = corp.corpCertState === 0 ? "未认证" : "已认证";
   const svc = (me.services && me.services.items && me.services.items[0]) || null;
-  $("svcName").textContent = svc ? (svc.name || "云会计") : "云会计多账套plus";
+  $("svcName").textContent = svc ? (svc.name || "云会计") : "精斗云工作台";
   loadAccounts();
 }
 
@@ -775,7 +783,8 @@ async function openImport() {
 }
 $("impFromLogin").addEventListener("click", openImport);
 $("impFromApp").addEventListener("click", openImport);
-$("impBack").addEventListener("click", () => showView(state.me ? "appView" : "loginView"));
+$("impWorkbench").addEventListener("click", () => { if (state.me) enterApp(state.me); else showView("loginView"); });
+$("impBatchBack").addEventListener("click", () => { $("impBatch").classList.add("hidden"); $("impGrid").classList.remove("hidden"); });
 $("impJdy").addEventListener("click", () => { $("impGrid").classList.add("hidden"); $("impBatch").classList.remove("hidden"); });
 
 $("fxyRelogin").addEventListener("click", () => { $("fxyAuthed").classList.add("hidden"); $("fxyForm").classList.remove("hidden"); });
