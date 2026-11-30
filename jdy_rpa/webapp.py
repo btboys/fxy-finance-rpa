@@ -172,6 +172,30 @@ class Handler(BaseHTTPRequestHandler):
             except JdyError as e:
                 self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e), "code": e.code})
             return
+        if path == "/api/basedata":
+            _, sess = self._session()
+            if not sess:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "未登录"})
+                return
+            from urllib.parse import parse_qs, urlparse
+
+            acct = (parse_qs(urlparse(self.path).query).get("acct") or [""])[0]
+            client: JdyClient = sess["client"]
+            try:
+                item = client.open_account(acct or None)
+                data = client.base_data()
+            except VipAuthError as e:
+                self._json(HTTPStatus.CONFLICT, {"error": str(e), "raw": e.payload})
+                return
+            except JdyError as e:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e), "code": e.code})
+                return
+            counts = {k: (len(v) if isinstance(v, list) else {kk: len(vv) for kk, vv in v.items()}) for k, v in data.items()}
+            self._json(
+                HTTPStatus.OK,
+                {"account": {"acctId": item.get("acctId"), "name": item.get("name")}, "counts": counts, "data": data},
+            )
+            return
         if path == "/api/accounts":
             _, sess = self._session()
             if not sess:

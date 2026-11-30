@@ -37,11 +37,13 @@
   .kv dd { margin: 0; word-break: break-all; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
   th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
-  th:nth-child(1), td:nth-child(1) { width: 92px; }
-  th:nth-child(3), td:nth-child(3) { width: 58px; }
-  th:nth-child(4), td:nth-child(4) { width: 56px; }
-  th:nth-child(5), td:nth-child(5) { width: 72px; }
-  th:nth-child(6), td:nth-child(6) { width: 168px; }
+  #accounts th:nth-child(1), #accounts td:nth-child(1) { width: 92px; }
+  #accounts th:nth-child(3), #accounts td:nth-child(3) { width: 58px; }
+  #accounts th:nth-child(4), #accounts td:nth-child(4) { width: 56px; }
+  #accounts th:nth-child(5), #accounts td:nth-child(5) { width: 72px; }
+  #accounts th:nth-child(6), #accounts td:nth-child(6) { width: 168px; }
+  #bdBody table { table-layout: auto; }
+  #bdBody td { white-space: nowrap; }
   th { color: var(--muted); font-weight: 500; }
   tbody tr:last-child td { border-bottom: none; }
   .badge { display:inline-block; padding:1px 8px; border-radius: 999px; font-size:12px; border:1px solid var(--border); color: var(--muted); }
@@ -94,6 +96,13 @@
     <div class="card">
       <h2>账套列表 <span class="muted" id="acctMeta"></span></h2>
       <div id="accounts"></div>
+    </div>
+
+    <div class="card hidden" id="bdCard">
+      <h2>基础资料 <span class="muted" id="bdTitle"></span></h2>
+      <div class="tabs" id="bdTabs"></div>
+      <input class="bdfilter" id="bdFilter" type="text" placeholder="筛选…" autocomplete="off">
+      <div id="bdBody"></div>
     </div>
   </section>
 </div>
@@ -166,7 +175,7 @@ function renderAccounts(data) {
     return;
   }
   const head = "<tr><th>账套编号</th><th>名称</th><th>年度</th><th>期间</th><th>修改人</th><th>修改时间</th></tr>";
-  const rows = items.map(a => `<tr>
+  const rows = items.map(a => `<tr data-acct="${escapeHtml(a.acctId ?? "")}">
       <td>${escapeHtml(a.number ?? "-")}</td>
       <td>${escapeHtml(a.name ?? "-")}<div class="muted" style="font-size:12px">${escapeHtml(a.acctId ?? "")}</div></td>
       <td>${escapeHtml(a.year ?? "-")}</td>
@@ -196,6 +205,91 @@ async function loadAccounts() {
     showAlert(e.message);
   }
 }
+
+const BD_VIEWS = [
+  ["accounts", "科目", [["number", "代码"], ["name", "名称"], ["dcType", "方向"], ["level", "级次"], ["groupName", "类别"]]],
+  ["accountClasses", "科目类别", [["id", "ID"], ["name", "名称"]]],
+  ["voucherWords", "凭证字", [["name", "凭证字"], ["prefix", "名称"], ["digit", "编号位数"]]],
+  ["currencies", "币别", [["name", "名称"], ["number", "编码"], ["rate", "汇率"]]],
+  ["auxClasses", "辅助核算类别", [["name", "名称"]]],
+  ["auxItems", "辅助核算项目", [["number", "编码"], ["name", "名称"]]],
+  ["financeBalances", "财务初始余额", null],
+  ["cashflowBalances", "现金流量初始余额", [["name", "项目"], ["balance", "余额"], ["dc", "方向"]]],
+  ["cashflowItems", "现金流量项目", [["desc", "项目"]]],
+  ["currentAccounts", "往来科目", [["number", "代码"], ["name", "名称"]]],
+];
+const BD_CLASSES = { "1": "资产", "2": "负债", "3": "权益", "4": "成本", "5": "损益" };
+let bdState = { acct: null, payload: null, active: "accounts", filter: "" };
+
+function bdRows(key) {
+  const data = bdState.payload.data;
+  if (key === "financeBalances") {
+    const names = Object.fromEntries((data.accounts || []).map(a => [a.id, `${a.number} ${a.name}`]));
+    return Object.entries(data.financeBalances || {}).flatMap(([cid, rows]) =>
+      (rows || []).map(r => ({ _class: BD_CLASSES[cid] || cid, _name: names[r.accountId] || r.accountId, ...r })));
+  }
+  return data[key] || [];
+}
+
+function bdCols(key) {
+  if (key === "financeBalances") return [["_class", "类别"], ["_name", "科目"], ["beginBalance", "期初余额"], ["dcType", "方向"]];
+  const view = BD_VIEWS.find(v => v[0] === key);
+  return view ? view[2] : [];
+}
+
+function renderBd() {
+  const payload = bdState.payload;
+  if (!payload) return;
+  $("bdCard").classList.remove("hidden");
+  $("bdTitle").textContent = `· ${payload.account.name || ""} (${payload.account.acctId})`;
+  const tabs = $("bdTabs");
+  tabs.innerHTML = "";
+  for (const [key, title] of BD_VIEWS) {
+    const c = payload.counts[key];
+    const count = typeof c === "number" ? c : Object.values(c || {}).reduce((a, b) => a + b, 0);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = `${title} ${count}`;
+    btn.className = key === bdState.active ? "active" : "";
+    btn.addEventListener("click", () => { bdState.active = key; bdState.filter = ""; $("bdFilter").value = ""; renderBd(); });
+    tabs.appendChild(btn);
+  }
+  const cols = bdCols(bdState.active);
+  let rows = bdRows(bdState.active);
+  const q = bdState.filter.trim().toLowerCase();
+  if (q) rows = rows.filter(r => cols.some(([f]) => String(r[f] ?? "").toLowerCase().includes(q)));
+  const box = $("bdBody");
+  if (!rows.length) { box.innerHTML = '<div class="empty">暂无数据</div>'; return; }
+  const head = cols.map(([, label]) => `<th>${escapeHtml(label)}</th>`).join("");
+  const cell = (f, v) => f === "dc" ? ({ "1": "借", "-1": "贷", "0": "-" }[String(v)] ?? v) : (v ?? "");
+  const body = rows.slice(0, 500).map(r => `<tr>${cols.map(([f]) => `<td>${escapeHtml(cell(f, r[f]))}</td>`).join("")}</tr>`).join("");
+  const more = rows.length > 500 ? `<div class="muted" style="margin-top:8px">仅显示前 500 条，共 ${rows.length} 条</div>` : "";
+  box.innerHTML = `<div class="tablewrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${more}`;
+}
+
+async function loadBaseData(acctId) {
+  bdState = { acct: acctId, payload: null, active: "accounts", filter: "" };
+  $("bdCard").classList.remove("hidden");
+  $("bdTitle").textContent = "· 加载中…";
+  $("bdTabs").innerHTML = "";
+  $("bdBody").innerHTML = '<div class="empty">正在进入账套并读取基础资料…</div>';
+  document.querySelectorAll("#accounts tbody tr").forEach(tr => tr.classList.toggle("selected", tr.dataset.acct === String(acctId)));
+  try {
+    const data = await api(`/api/basedata?acct=${encodeURIComponent(acctId)}`);
+    bdState.payload = data;
+    renderBd();
+  } catch (e) {
+    $("bdTitle").textContent = "";
+    $("bdBody").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+    showAlert(e.message, "error", e.body && e.body.raw);
+  }
+}
+
+$("bdFilter").addEventListener("input", (e) => { bdState.filter = e.target.value; renderBd(); });
+$("accounts").addEventListener("click", (e) => {
+  const tr = e.target.closest("tr[data-acct]");
+  if (tr && tr.dataset.acct) loadBaseData(tr.dataset.acct);
+});
 
 async function boot() {
   try {
