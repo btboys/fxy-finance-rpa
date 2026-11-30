@@ -61,6 +61,9 @@ VIP_HOST = "https://vip1-hz.jdy.com"
 ACCT_PRODUCT = "acct_v4"
 
 
+_AUX_CLASS_NAMES = {1: "客户", 2: "供应商", 3: "职员", 4: "存货", 5: "客户", 6: "部门"}
+
+
 class VipAuthError(JdyError):
     """没有可用的云会计产品会话（未开通/未进入账套）。"""
 
@@ -411,12 +414,11 @@ class JdyClient:
     def base_data(self) -> dict:
         """基础资料：科目 / 科目类别 / 凭证字 / 币别 / 辅助核算 / 现金流量项目 / 往来科目。"""
         kinds = {
-            "accounts": ("GET", "/bs/v1/account/list"),
+            "accounts": ("GET", "/bs/v1/account/list", {"expand": "true"}),
             "accountClasses": ("GET", "/bs/v1/account-class"),
             "voucherWords": ("GET", "/bs/v1/vch-group"),
             "currencies": ("GET", "/bs/v1/currency"),
             "auxClasses": ("GET", "/gl/v1/itemClass"),
-            "auxItems": ("GET", "/gl/v1/item/page", {"page": 1, "rows": 500}),
             "cashflowItems": ("GET", "/rpt/v1/cashflow/item"),
             "currentAccounts": ("GET", "/gl/v1/current-account"),
             "cashflowBalances": ("GET", "/bs/v1/cash-flow"),
@@ -428,6 +430,14 @@ class JdyClient:
             data = self.fi(method, path, params=params)
             rows = (data or {}).get("rows") if isinstance(data, dict) else data
             out[name] = rows if rows is not None else data
+        # 辅助核算项目：按 itemClassId 分类（1客户 2职员 3? 4存货 5供应商 6部门，标签优先取接口 itemClassName）
+        aux = {}
+        for class_id in range(1, 7):
+            data = self.fi("GET", "/gl/v1/item/page", params={"page": 1, "rows": 500, "itemClassId": class_id})
+            rows = (data or {}).get("rows") or []
+            label = (rows[0].get("itemClassName") if rows else "") or _AUX_CLASS_NAMES.get(class_id, f"类别{class_id}")
+            aux[str(class_id)] = {"name": label, "rows": rows}
+        out["auxItemsByClass"] = aux
         # 财务初始余额：按科目类别（1资产 2负债 3权益 4成本 5损益）取
         initial = {}
         for class_id in (1, 2, 3, 4, 5):

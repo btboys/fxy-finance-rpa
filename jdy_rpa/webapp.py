@@ -191,7 +191,15 @@ class Handler(BaseHTTPRequestHandler):
             except JdyError as e:
                 self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e), "code": e.code})
                 return
-            counts = {k: (len(v) if isinstance(v, list) else {kk: len(vv) for kk, vv in v.items()}) for k, v in data.items()}
+            def _count(value):
+                if isinstance(value, list):
+                    return len(value)
+                total = 0
+                for sub in value.values():
+                    total += len(sub.get("rows") or []) if isinstance(sub, dict) else len(sub)
+                return total
+
+            counts = {k: _count(v) for k, v in data.items()}
             self._json(
                 HTTPStatus.OK,
                 {

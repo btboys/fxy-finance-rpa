@@ -208,12 +208,11 @@ async function loadAccounts() {
 }
 
 const BD_VIEWS = [
-  ["accounts", "科目", [["number", "代码"], ["name", "名称"], ["dcType", "方向"], ["level", "级次"], ["groupName", "类别"]]],
+  ["accounts", "科目", [["number", "代码"], ["_disp", "名称"], ["dcType", "方向"], ["level", "级次"], ["groupName", "类别"], ["_aux", "辅助核算"]]],
   ["accountClasses", "科目类别", [["id", "ID"], ["name", "名称"]]],
   ["voucherWords", "凭证字", [["name", "凭证字"], ["prefix", "名称"], ["digit", "编号位数"]]],
   ["currencies", "币别", [["name", "名称"], ["number", "编码"], ["rate", "汇率"]]],
-  ["auxClasses", "辅助核算类别", [["name", "名称"]]],
-  ["auxItems", "辅助核算项目", [["number", "编码"], ["name", "名称"]]],
+  ["auxItemsByClass", "辅助核算", [["_class", "类别"], ["number", "编码"], ["name", "名称"]]],
   ["financeBalances", "财务初始余额", null],
   ["cashflowBalances", "现金流量初始余额", [["name", "项目"], ["balance", "余额"], ["dc", "方向"]]],
   ["cashflowItems", "现金流量项目", [["desc", "项目"]]],
@@ -222,8 +221,31 @@ const BD_VIEWS = [
 const BD_CLASSES = { "1": "资产", "2": "负债", "3": "权益", "4": "成本", "5": "损益" };
 let bdState = { acct: null, payload: null, active: "accounts", filter: "" };
 
+function bdAuxLabel(r) {
+  const parts = [];
+  if (r.customerEnabled) parts.push("客户");
+  if (r.supplierEnabled) parts.push("供应商");
+  if (r.departmentEnabled) parts.push("部门");
+  if (r.employeeEnabled) parts.push("职员");
+  if (r.inventoryEnabled) parts.push("存货");
+  if (r.projectEnabled) parts.push("项目");
+  if (!parts.length && r.itemClassName) parts.push(r.itemClassName);
+  return parts.join("、");
+}
+
 function bdRows(key) {
   const data = bdState.payload.data;
+  if (key === "accounts") {
+    return (data.accounts || []).map(r => ({
+      ...r,
+      _disp: "\u3000".repeat(Math.max(0, (r.level || 1) - 1)) + (r.name || ""),
+      _aux: bdAuxLabel(r),
+    }));
+  }
+  if (key === "auxItemsByClass") {
+    return Object.entries(data.auxItemsByClass || {}).flatMap(([, v]) =>
+      (v.rows || []).map(r => ({ ...r, _class: v.name })));
+  }
   if (key === "financeBalances") {
     const names = Object.fromEntries((data.accounts || []).map(a => [a.id, `${a.number} ${a.name}`]));
     return Object.entries(data.financeBalances || {}).flatMap(([cid, rows]) =>
