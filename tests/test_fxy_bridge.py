@@ -1,0 +1,112 @@
+"""旧账导入桥接自检：假纷析云服务端 + 客户端 webapp，验证 授权→精斗云登录→账套→批量导入 全链路。
+
+运行：python3 -m unittest tests.test_fxy_bridge -v
+"""
+import json
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
+
+import requests
+
+from jdy_rpa import webapp
+
+TOKEN = "tok-123"
+IMPORTED = []
+
+
+class FakeFxy(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _json(self, payload, headers=None):
+        body = json.dumps(payload, ensure_ascii=False).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length)
+        if self.path == "/login":
+            form = parse_qs(raw.decode())
+            assert form.get("mobile") == ["13800000000"], form
+            self._json({"success": True, "data": {"realName": "测试用户"}}, {"Token-Value": TOKEN})
+            return
+        # 其余接口必须带授权头
+        assert self.headers.get("v5token") == TOKEN, "缺少 v5token 授权头"
+        body = json.loads(raw or b"{}")
+        if self.path == "/sync/jdy/login":
+            assert body.get("account") and body.get("password")
+            self._json({"success": True, "data": {"corpName": "测试企业"}})
+        elif self.path == "/sync/jdy/accounts":
+            self._json({"success": True, "data": [{"acctId": "9001", "name": "账套A", "currentPeriod": 202501}]})
+        elif self.path == "/sync/jdy/import":
+            IMPORTED.append(body)
+            self._json({"success": True})
+        else:
+            self._json({"success": False, "msg": "not found"})
+
+
+class FxyBridgeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        webapp.restore_session = lambda: None  # 跳过真实精斗云会话恢复（避免外网请求）
+        cls.fxy = ThreadingHTTPServer(("127.0.0.1", 0), FakeFxy)
+        cls.fxy_base = "http://127.0.0.1:%d" % cls.fxy.server_address[1]
+        cls.app = webapp.make_server("127.0.0.1", 0)
+        cls.app_base = "http://127.0.0.1:%d" % cls.app.server_address[1]
+        for srv in (cls.fxy, cls.app):
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.fxy.shutdown()
+        cls.app.shutdown()
+
+    def test_授权到批量导入全链路(self):
+        s = requests.Session()
+        base = self.app_base
+
+        # 未授权时 me 返回 authorized=False
+        self.assertFalse(s.get(base + "/api/fxy/me").json()["authorized"])
+
+        # 1. 纷析云账号授权
+        r = s.post(base + "/api/fxy/login", json={
+            "baseUrl": self.fxy_base, "mobile": "13800000000", "password": "pwd"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["user"], "测试用户")
+        self.assertTrue(s.get(base + "/api/fxy/me").json()["authorized"])
+
+        # 仅授权纷析云、未登录精斗云工作台时，原有浏览接口应 401 而非崩溃
+        self.assertEqual(s.get(base + "/api/me").status_code, 401)
+        self.assertEqual(s.get(base + "/api/accounts").status_code, 401)
+
+        # 2. 精斗云登录（经服务端）
+        r = s.post(base + "/api/fxy/jdy-login", json={"account": "jdy-user", "password": "jdy-pwd"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["corp"]["corpName"], "测试企业")
+
+        # 3. 账套列表
+        r = s.get(base + "/api/fxy/accounts")
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["accounts"][0]["acctId"], "9001")
+
+        # 4. 批量导入（逐个账套）
+        r = s.post(base + "/api/fxy/import", json={
+            "acctId": "9001", "companyName": "账套A", "vatType": "SMALL_SCALE", "accountStandard": "SMALL_BUSINESS"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(IMPORTED[-1]["acctId"], "9001")
+        self.assertEqual(IMPORTED[-1]["companyName"], "账套A")
+
+        # 5. 解除授权后接口拒绝
+        s.post(base + "/api/fxy/logout")
+        self.assertEqual(s.get(base + "/api/fxy/accounts").status_code, 401)
+
+
+if __name__ == "__main__":
+    unittest.main()

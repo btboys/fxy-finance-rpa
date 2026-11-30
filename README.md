@@ -108,6 +108,21 @@ JDY_VIP_APP_TOKEN='<JWT>' ...              # 仅补 app-token 头
 | 账套表格 | 云会计会话有效 |
 | “没有云会计账套权限” | 账号未开通云会计/未进入账套 |
 
+## 旧账导入（批量桥接纷析云）
+
+客户端内置「旧账导入」入口（登录页与工作台顶栏均可进入）：授权纷析云账号 → 登录精斗云 → 勾选多个账套批量导入。
+客户端只做编排，导入由纷析云服务端执行（复用 `/sync/jdy/*` 接口）：
+
+```
+POST {fxy}/login                -> Token-Value 头取 v5token（账号授权，凭据不落盘）
+POST {fxy}/sync/jdy/login       -> 精斗云账密（服务端建立会话）
+POST {fxy}/sync/jdy/accounts    -> 账套列表
+POST {fxy}/sync/jdy/import      -> 逐个账套导入（科目 + 全部期间凭证）
+```
+
+本地路由：`/api/fxy/login|me|jdy-login|accounts|import|logout`，授权态存于内存会话。
+自检：`python3 -m unittest discover -s tests -v`（假纷析云服务端验证全链路）。
+
 ## 桌面客户端
 
 同一个页面打成原生桌面应用：内置 HTTP 服务 + 系统 WebView（macOS WKWebView / Windows WebView2），双击即用，用户无需装 Python。

@@ -143,6 +143,40 @@
     .panel { margin: 0 14px 14px; }
   }
   .indent1 { padding-left: 12px; } .indent2 { padding-left: 28px; } .indent3 { padding-left: 44px; }
+
+  /* ---------- 旧账导入 ---------- */
+  .imp { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+  .imp-bar { height: 40px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 14px;
+             border-bottom: 1px solid var(--line); background: linear-gradient(#FAFBFC, #F3F4F7); }
+  @media (prefers-color-scheme: dark) { .imp-bar { background: linear-gradient(#22252B, #1B1E23); } }
+  .imp-body { flex: 1; overflow-y: auto; padding: 26px; }
+  .imp-head h1 { margin: 0 0 4px; font-size: 20px; }
+  .imp-head p { margin: 0 0 20px; color: var(--sub); font-size: 12.5px; }
+  .imp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; max-width: 900px; }
+  .imp-card { display: flex; align-items: center; gap: 12px; padding: 18px; background: var(--card);
+              border: 1px solid var(--line); border-radius: 10px; cursor: pointer; transition: all .15s; }
+  .imp-card:hover { border-color: var(--blue); box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--blue) 40%, transparent); transform: translateY(-1px); }
+  .imp-card.off { opacity: .55; cursor: default; }
+  .imp-card.off:hover { border-color: var(--line); box-shadow: none; transform: none; }
+  .imp-logo { width: 40px; height: 40px; flex: none; border-radius: 9px; display: grid; place-items: center;
+              font-size: 15px; font-weight: 700; color: #fff; }
+  .imp-card b { font-size: 14px; display: block; }
+  .imp-card small { color: var(--sub); font-size: 11px; }
+  .imp-step { max-width: 900px; background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+              padding: 18px 20px; margin-bottom: 14px; }
+  .imp-step h3 { margin: 0 0 12px; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+  .imp-step h3 .n { width: 20px; height: 20px; border-radius: 50%; background: var(--blue-bg); color: var(--blue-ink);
+                    display: grid; place-items: center; font-size: 11px; flex: none; }
+  .imp-form { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+  .imp-form label.field { margin: 0; flex: 1; min-width: 160px; }
+  .imp-ok { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+  .imp-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .imp-table th { text-align: left; color: var(--sub); font-size: 12px; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+  .imp-table td { padding: 7px 10px; border-bottom: 1px solid color-mix(in srgb, var(--fg) 6%, transparent); }
+  .imp-table input[type="text"] { width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px;
+                                 background: var(--bg); color: var(--fg); font-size: 12.5px; }
+  .imp-foot { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+  select.text { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); }
 </style>
 </head>
 <body>
@@ -162,6 +196,7 @@
       </label>
       <button class="btn pri block" id="loginBtn" type="submit">登录</button>
     </form>
+    <button class="btn block" id="impFromLogin" type="button" style="margin-top:10px">旧账导入（批量）</button>
   </div>
 </div>
 
@@ -169,6 +204,7 @@
   <div class="titlebar">
     <b>精斗云账套</b><span class="sep">—</span><span class="muted" id="svcName">云会计多账套plus</span>
     <span class="sp">
+      <button class="btn" id="impFromApp" type="button">旧账导入</button>
       <input id="acctSearch" class="search" placeholder="搜索账套" autocomplete="off">
       <span class="pill" id="certPill">未认证</span>
     </span>
@@ -220,6 +256,115 @@
         <div class="pfoot" id="pfoot"></div>
       </section>
     </main>
+  </div>
+</div>
+
+<div id="importView" class="imp hidden">
+  <div class="imp-bar">
+    <button class="btn" id="impBack" type="button">← 返回</button>
+    <b>旧账导入</b>
+    <span class="muted" style="font-size:12px">从主流财务软件迁移旧账数据到纷析云</span>
+  </div>
+  <div class="imp-body">
+    <div id="impGrid">
+      <div class="imp-head">
+        <h1>旧账导入</h1>
+        <p>选择来源平台。精斗云支持账号授权后批量直连导入；其余平台请在纷析云网页端使用文件导入。</p>
+      </div>
+      <div class="imp-grid">
+        <div class="imp-card off"><span class="imp-logo" style="background:#5BB85C">柠</span><div><b>柠檬云</b><small>网页端文件导入</small></div></div>
+        <div class="imp-card off"><span class="imp-logo" style="background:#29B6F6">友</span><div><b>用友好会计</b><small>网页端文件导入</small></div></div>
+        <div class="imp-card" id="impJdy"><span class="imp-logo" style="background:#3D7EFF">精</span><div><b>金蝶精斗云</b><small>账号授权 · 批量直连导入</small></div></div>
+        <div class="imp-card off"><span class="imp-logo" style="background:#7E57C2">账</span><div><b>金蝶账无忧</b><small>网页端文件导入</small></div></div>
+        <div class="imp-card off"><span class="imp-logo" style="background:#90A4AE">通</span><div><b>通用导入</b><small>网页端文件导入</small></div></div>
+      </div>
+    </div>
+
+    <div id="impBatch" class="hidden">
+      <div class="imp-head">
+        <h1>金蝶精斗云 · 批量导入</h1>
+        <p>授权纷析云账号 → 登录精斗云 → 勾选账套批量导入。每个账套将在纷析云创建新账套并导入科目与全部期间凭证。</p>
+      </div>
+      <div id="impAlert" class="alert"></div>
+
+      <div class="imp-step">
+        <h3><span class="n">1</span>授权纷析云账号</h3>
+        <div id="fxyAuthed" class="imp-ok hidden">
+          <span class="pill g">已授权</span>
+          <span id="fxyWho" class="grow"></span>
+          <button class="btn" id="fxyRelogin" type="button">重新授权</button>
+        </div>
+        <form id="fxyForm" class="imp-form">
+          <label class="field" style="flex:2"><span>服务器地址</span>
+            <input class="text" id="fxyBase" type="text" placeholder="https://cloud.example.com" required>
+          </label>
+          <label class="field"><span>账号（手机号）</span>
+            <input class="text" id="fxyMobile" type="text" autocomplete="username" required>
+          </label>
+          <label class="field"><span>密码</span>
+            <input class="text" id="fxyPassword" type="password" autocomplete="current-password" required>
+          </label>
+          <button class="btn pri" id="fxyLoginBtn" type="submit">授权</button>
+        </form>
+      </div>
+
+      <div class="imp-step">
+        <h3><span class="n">2</span>登录精斗云</h3>
+        <div id="jdyAuthed" class="imp-ok hidden">
+          <span class="pill g">已登录</span>
+          <span id="jdyWho" class="grow"></span>
+          <button class="btn" id="jdyRelogin" type="button">切换账号</button>
+        </div>
+        <form id="jdyForm" class="imp-form">
+          <label class="field"><span>精斗云账号</span>
+            <input class="text" id="jdyAccount" type="text" autocomplete="username" required>
+          </label>
+          <label class="field"><span>密码</span>
+            <input class="text" id="jdyPassword" type="password" autocomplete="current-password" required>
+          </label>
+          <button class="btn pri" id="jdyLoginBtn" type="submit">登录</button>
+        </form>
+      </div>
+
+      <div class="imp-step">
+        <h3><span class="n">3</span>选择账套批量导入</h3>
+        <div class="imp-form" style="margin-bottom:12px">
+          <label class="field"><span>会计准则（应用到所选账套）</span>
+            <select class="text" id="impStandard">
+              <option value="SMALL_BUSINESS">小企业会计准则</option>
+              <option value="BUSINESS">企业会计准则</option>
+              <option value="BUSINESS20191">企业会计准则(2019未执行新准则)</option>
+              <option value="BUSINESS20192">企业会计准则(2019已执行新准则)</option>
+              <option value="NONGOVERNMENTAL">民间非营利组织会计制度</option>
+              <option value="FARMER">农民专业合作社财务会计制度</option>
+              <option value="TRADE_UNION">工会会计制度</option>
+            </select>
+          </label>
+          <label class="field"><span>纳税人类型</span>
+            <select class="text" id="impVat">
+              <option value="SMALL_SCALE">小规模纳税人</option>
+              <option value="COMMONLY">一般纳税人</option>
+            </select>
+          </label>
+          <button class="btn" id="impLoadBtn" type="button">加载账套</button>
+        </div>
+        <div id="impListWrap" class="hidden">
+          <table class="imp-table">
+            <thead><tr>
+              <th style="width:30px"><input type="checkbox" id="impCheckAll"></th>
+              <th>精斗云账套</th><th style="width:90px">当前期间</th>
+              <th style="width:260px">新账套单位名称（可改）</th><th style="width:150px">状态</th>
+            </tr></thead>
+            <tbody id="impRows"></tbody>
+          </table>
+          <div class="imp-foot">
+            <button class="btn pri" id="impStartBtn" type="button">开始批量导入</button>
+            <span class="muted" id="impProgress"></span>
+          </div>
+        </div>
+        <div id="impListEmpty" class="muted" style="font-size:12.5px">完成上方两步后点击「加载账套」。</div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -606,6 +751,124 @@ $("refreshBtn").addEventListener("click", () => {
 $("logoutBtn").addEventListener("click", async () => {
   await api("/api/logout", { method: "POST" }).catch(() => {});
   location.reload();
+});
+
+/* ---------- 旧账导入（批量） ---------- */
+state.imp = { accounts: [], running: false };
+
+function showView(id) {
+  ["loginView", "appView", "importView"].forEach((v) => $(v).classList.toggle("hidden", v !== id));
+}
+async function openImport() {
+  showView("importView");
+  clearAlert($("impAlert"));
+  $("fxyBase").value = localStorage.getItem("fxy.base") || $("fxyBase").value;
+  try {
+    const me = await api("/api/fxy/me");
+    if (me.authorized) {
+      $("fxyAuthed").classList.remove("hidden"); $("fxyForm").classList.add("hidden");
+      $("fxyWho").textContent = `${me.user} @ ${me.baseUrl}`;
+      $("fxyBase").value = me.baseUrl;
+      if (me.jdy) { $("jdyAuthed").classList.remove("hidden"); $("jdyForm").classList.add("hidden"); $("jdyWho").textContent = "精斗云会话已建立"; }
+    }
+  } catch { /* 未授权 */ }
+}
+$("impFromLogin").addEventListener("click", openImport);
+$("impFromApp").addEventListener("click", openImport);
+$("impBack").addEventListener("click", () => showView(state.me ? "appView" : "loginView"));
+$("impJdy").addEventListener("click", () => { $("impGrid").classList.add("hidden"); $("impBatch").classList.remove("hidden"); });
+
+$("fxyRelogin").addEventListener("click", () => { $("fxyAuthed").classList.add("hidden"); $("fxyForm").classList.remove("hidden"); });
+$("jdyRelogin").addEventListener("click", () => { $("jdyAuthed").classList.add("hidden"); $("jdyForm").classList.remove("hidden"); });
+
+$("fxyForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  clearAlert($("impAlert"));
+  const btn = $("fxyLoginBtn"); btn.disabled = true; btn.textContent = "授权中…";
+  try {
+    const base = $("fxyBase").value.trim();
+    const d = await api("/api/fxy/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baseUrl: base, mobile: $("fxyMobile").value.trim(), password: $("fxyPassword").value }),
+    });
+    localStorage.setItem("fxy.base", base);
+    $("fxyPassword").value = "";
+    $("fxyAuthed").classList.remove("hidden"); $("fxyForm").classList.add("hidden");
+    $("fxyWho").textContent = `${d.user} @ ${d.baseUrl}`;
+  } catch (e) { alertBox($("impAlert"), e.message); }
+  finally { btn.disabled = false; btn.textContent = "授权"; }
+});
+
+$("jdyForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  clearAlert($("impAlert"));
+  const btn = $("jdyLoginBtn"); btn.disabled = true; btn.textContent = "登录中…";
+  try {
+    const d = await api("/api/fxy/jdy-login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ account: $("jdyAccount").value.trim(), password: $("jdyPassword").value }),
+    });
+    $("jdyPassword").value = "";
+    $("jdyAuthed").classList.remove("hidden"); $("jdyForm").classList.add("hidden");
+    $("jdyWho").textContent = (d.corp && d.corp.corpName) || "精斗云会话已建立";
+  } catch (e) { alertBox($("impAlert"), e.message); }
+  finally { btn.disabled = false; btn.textContent = "登录"; }
+});
+
+$("impLoadBtn").addEventListener("click", async () => {
+  clearAlert($("impAlert"));
+  const btn = $("impLoadBtn"); btn.disabled = true; btn.textContent = "加载中…";
+  try {
+    const d = await api("/api/fxy/accounts");
+    state.imp.accounts = d.accounts || [];
+    $("impListEmpty").classList.add("hidden");
+    $("impListWrap").classList.remove("hidden");
+    $("impRows").innerHTML = state.imp.accounts.map((a, i) => `<tr data-i="${i}">
+      <td><input type="checkbox" class="imp-check" data-i="${i}"></td>
+      <td>${esc(a.name)} <span class="muted num" style="font-size:11px">${esc(a.acctId)}</span></td>
+      <td class="num">${esc(a.currentPeriod ?? "")}</td>
+      <td><input type="text" class="imp-name" data-i="${i}" value="${esc(a.name || "")}"></td>
+      <td class="imp-status"><span class="pill">等待</span></td>
+    </tr>`).join("") || '<tr><td colspan="5" class="muted">该精斗云账号下没有云会计账套</td></tr>';
+  } catch (e) { alertBox($("impAlert"), e.message); }
+  finally { btn.disabled = false; btn.textContent = "加载账套"; }
+});
+
+$("impCheckAll").addEventListener("change", (ev) => {
+  document.querySelectorAll(".imp-check").forEach((c) => { c.checked = ev.target.checked; });
+});
+
+$("impStartBtn").addEventListener("click", async () => {
+  if (state.imp.running) return;
+  const picked = [...document.querySelectorAll(".imp-check:checked")].map((c) => Number(c.dataset.i));
+  if (!picked.length) { alertBox($("impAlert"), "请先勾选要导入的账套", "info"); return; }
+  clearAlert($("impAlert"));
+  state.imp.running = true;
+  $("impStartBtn").disabled = true;
+  const std = $("impStandard").value, vat = $("impVat").value;
+  let done = 0, fail = 0;
+  for (const i of picked) {
+    const a = state.imp.accounts[i];
+    const row = document.querySelector(`#impRows tr[data-i="${i}"]`);
+    const cell = row.querySelector(".imp-status");
+    const name = row.querySelector(".imp-name").value.trim() || a.name;
+    cell.innerHTML = '<span class="pill b">导入中…</span>';
+    $("impProgress").textContent = `${done + fail + 1} / ${picked.length}`;
+    try {
+      await api("/api/fxy/import", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acctId: a.acctId, companyName: name, accountStandard: std, vatType: vat }),
+      });
+      cell.innerHTML = '<span class="pill g">成功</span>';
+      done += 1;
+    } catch (e) {
+      cell.innerHTML = `<span class="pill r" title="${esc(e.message)}">失败</span>`;
+      fail += 1;
+    }
+  }
+  $("impProgress").textContent = `完成：成功 ${done} · 失败 ${fail}`;
+  state.imp.running = false;
+  $("impStartBtn").disabled = false;
 });
 
 boot();

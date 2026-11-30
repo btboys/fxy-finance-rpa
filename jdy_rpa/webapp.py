@@ -17,6 +17,8 @@ from pathlib import Path
 
 from .client import ACCT_PRODUCT, JdyClient, JdyError, TwoFactorRequired, VipAuthError
 
+import requests
+
 def _static_file() -> Path:
     base = Path(getattr(sys, "_MEIPASS", None) or Path(__file__).parent)
     for candidate in (base / "jdy_rpa" / "static" / "index.html", Path(__file__).with_name("static") / "index.html"):
@@ -110,6 +112,27 @@ def _normalize_accounts(data: dict) -> dict:
     return {"total": data.get("records", len(items)), "items": items}
 
 
+# ---------- 纷析云授权桥接（旧账批量导入：客户端编排，服务端执行导入） ----------
+
+def _fxy(sess: dict) -> dict | None:
+    return sess.get("fxy") if sess else None
+
+
+def _fxy_call(fxy: dict, method: str, path: str, body: dict | None = None, timeout=(10, 1800)):
+    """调用纷析云服务端接口（带 v5token 授权头），解包 JsonResult。"""
+    resp = requests.request(
+        method, fxy["base"] + path,
+        json=body, headers={"v5token": fxy["token"]}, timeout=timeout,
+    )
+    try:
+        data = resp.json()
+    except ValueError:
+        raise JdyError(f"纷析云服务端返回非 JSON ({resp.status_code})，请检查服务器地址")
+    if not data.get("success"):
+        raise JdyError(data.get("msg") or f"纷析云接口错误 ({resp.status_code})", str(data.get("code")))
+    return data.get("data")
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "jdy-rpa"
 
@@ -168,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
             if not sess and RESTORED_SID and RESTORED_SID in SESSIONS:
                 sid, sess = RESTORED_SID, SESSIONS[RESTORED_SID]
                 cookie = f"{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax"
-            if not sess:
+            if not sess or not sess.get("client"):
                 self._json(HTTPStatus.UNAUTHORIZED, {"error": "未登录"})
                 return
             client: JdyClient = sess["client"]
@@ -179,7 +202,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/basedata":
             _, sess = self._session()
-            if not sess:
+            if not sess or not sess.get("client"):
                 self._json(HTTPStatus.UNAUTHORIZED, {"error": "未登录"})
                 return
             from urllib.parse import parse_qs, urlparse
@@ -218,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/assets":
             _, sess = self._session()
-            if not sess:
+            if not sess or not sess.get("client"):
                 self._json(HTTPStatus.UNAUTHORIZED, {"error": "未登录"})
                 return
             from urllib.parse import parse_qs, urlparse
@@ -287,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/vouchers":
             _, sess = self._session()
-            if not sess:
+            if not sess or not sess.get("client"):
                 self._json(HTTPStatus.UNAUTHORIZED, {"error": "未登录"})
                 return
             from urllib.parse import parse_qs, urlparse
@@ -341,7 +364,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/accounts":
             _, sess = self._session()
-            if not sess:
+            if not sess or not sess.get("client"):
                 self._json(HTTPStatus.UNAUTHORIZED, {"error": "未登录"})
                 return
             client: JdyClient = sess["client"]
@@ -355,6 +378,30 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.CONFLICT, {"error": "需要云会计产品会话", "detail": str(e), "raw": e.payload})
             except JdyError as e:
                 self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e), "code": e.code})
+            return
+        if path == "/api/fxy/me":
+            _, sess = self._session()
+            fxy = _fxy(sess)
+            if not fxy:
+                self._json(HTTPStatus.OK, {"authorized": False})
+                return
+            self._json(HTTPStatus.OK, {
+                "authorized": True, "baseUrl": fxy["base"],
+                "user": fxy.get("user"), "jdy": bool(fxy.get("jdy")),
+            })
+            return
+        if path == "/api/fxy/accounts":
+            _, sess = self._session()
+            fxy = _fxy(sess)
+            if not fxy:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "请先授权纷析云账号"})
+                return
+            try:
+                self._json(HTTPStatus.OK, {"accounts": _fxy_call(fxy, "POST", "/sync/jdy/accounts", {})})
+            except JdyError as e:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
+            except requests.RequestException as e:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"连接纷析云失败：{e}"})
             return
         self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
@@ -399,6 +446,100 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 SESSIONS.pop(sid, None)
             self._json(HTTPStatus.OK, {"ok": True}, cookie=f"{COOKIE_NAME}=; Path=/; Max-Age=0")
+            return
+        if path == "/api/fxy/login":
+            data = self._body()
+            base = (data.get("baseUrl") or "").strip().rstrip("/")
+            mobile = (data.get("mobile") or "").strip()
+            password = data.get("password") or ""
+            if not base.startswith(("http://", "https://")):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "服务器地址需以 http:// 或 https:// 开头"})
+                return
+            if not mobile or not password:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "请输入纷析云账号和密码"})
+                return
+            try:
+                resp = requests.post(base + "/login",
+                                     data={"mobile": mobile, "password": password, "device": "pc"},
+                                     timeout=(10, 30))
+                body = resp.json()
+            except (requests.RequestException, ValueError) as e:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"连接纷析云失败：{e}"})
+                return
+            if not body.get("success"):
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": body.get("msg") or "账号或密码错误"})
+                return
+            user = body.get("data") or {}
+            if user.get("forceChangePassword"):
+                self._json(HTTPStatus.CONFLICT, {"error": "该账号需先在网页端修改默认密码后再授权"})
+                return
+            token = resp.headers.get("Token-Value")
+            if not token:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": "纷析云登录未返回授权令牌"})
+                return
+            sid, sess = self._session()
+            cookie = None
+            if not sess:
+                sid = secrets.token_urlsafe(24)
+                sess = {"client": None, "services": None, "account": None, "lock": threading.Lock()}
+                with LOCK:
+                    SESSIONS[sid] = sess
+                cookie = f"{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax"
+            sess["fxy"] = {"base": base, "token": token, "user": user.get("realName") or mobile, "jdy": False}
+            self._json(HTTPStatus.OK, {"user": sess["fxy"]["user"], "baseUrl": base}, cookie=cookie)
+            return
+        if path == "/api/fxy/jdy-login":
+            _, sess = self._session()
+            fxy = _fxy(sess)
+            if not fxy:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "请先授权纷析云账号"})
+                return
+            data = self._body()
+            if not data.get("account") or not data.get("password"):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "请输入精斗云账号和密码"})
+                return
+            try:
+                corp = _fxy_call(fxy, "POST", "/sync/jdy/login",
+                                 {"account": data["account"], "password": data["password"]}, timeout=(10, 60))
+            except JdyError as e:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
+                return
+            except requests.RequestException as e:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"连接纷析云失败：{e}"})
+                return
+            fxy["jdy"] = True
+            self._json(HTTPStatus.OK, {"corp": corp})
+            return
+        if path == "/api/fxy/import":
+            _, sess = self._session()
+            fxy = _fxy(sess)
+            if not fxy:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "请先授权纷析云账号"})
+                return
+            data = self._body()
+            if not data.get("acctId") or not data.get("companyName"):
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "缺少账套或单位名称"})
+                return
+            try:
+                _fxy_call(fxy, "POST", "/sync/jdy/import", {
+                    "acctId": str(data["acctId"]),
+                    "companyName": data["companyName"],
+                    "vatType": data.get("vatType") or "SMALL_SCALE",
+                    "accountStandard": data.get("accountStandard") or "SMALL_BUSINESS",
+                })
+            except JdyError as e:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
+                return
+            except requests.RequestException as e:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"连接纷析云失败：{e}"})
+                return
+            self._json(HTTPStatus.OK, {"ok": True})
+            return
+        if path == "/api/fxy/logout":
+            _, sess = self._session()
+            if sess:
+                sess.pop("fxy", None)
+            self._json(HTTPStatus.OK, {"ok": True})
             return
         self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
