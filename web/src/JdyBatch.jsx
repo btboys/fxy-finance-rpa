@@ -151,9 +151,9 @@ export default function JdyBatch({ onBack }) {
           </Space>
         ) : (
           <Form layout="inline" onFinish={onFxyLogin}
-                initialValues={{ baseUrl: localStorage.getItem("fxy.base") || "" }}>
+                initialValues={{ baseUrl: localStorage.getItem("fxy.base") || import.meta.env.VITE_FXY_BASE_URL }}>
             <Form.Item name="baseUrl" label="服务器地址" rules={[{ required: true, message: "必填" }, { pattern: /^https?:\/\//, message: "需以 http(s):// 开头" }]}>
-              <Input placeholder="https://cloud.example.com" style={{ width: 240 }} />
+              <Input placeholder={import.meta.env.VITE_FXY_BASE_URL} style={{ width: 240 }} />
             </Form.Item>
             <Form.Item name="mobile" label="账号" rules={[{ required: true, message: "必填" }]}>
               <Input placeholder="手机号" style={{ width: 140 }} />
