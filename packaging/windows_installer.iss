@@ -9,6 +9,7 @@ AppName={#AppName}
 AppVersion={#AppVer}
 DefaultDirName={autopf}\JdyRpa
 DefaultGroupName={#AppName}
+OutputDir=..\dist
 OutputBaseFilename=JdyRpa-Setup-{#AppVer}
 Compression=lzma2
 SolidCompression=yes
