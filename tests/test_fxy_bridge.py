@@ -52,6 +52,23 @@ class FakeFxy(BaseHTTPRequestHandler):
             self._json({"success": False, "msg": "not found"})
 
 
+class FakeFxyProxied(FakeFxy):
+    """模拟生产 nginx：根路径 /login 返回 SPA HTML，API 挂在 /api 前缀下。"""
+
+    def do_POST(self):
+        if self.path == "/login":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<html>spa fallback</html>")
+            return
+        if self.path.startswith("/api/"):
+            self.path = self.path[4:]
+            return super().do_POST()
+        self.send_response(404)
+        self.end_headers()
+
+
 class FxyBridgeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -106,6 +123,23 @@ class FxyBridgeTest(unittest.TestCase):
         # 5. 解除授权后接口拒绝
         s.post(base + "/api/fxy/logout")
         self.assertEqual(s.get(base + "/api/fxy/accounts").status_code, 401)
+
+    def test_nginx_api前缀自动探测(self):
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeFxyProxied)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            s = requests.Session()
+            r = s.post(self.app_base + "/api/fxy/login", json={
+                "baseUrl": "http://127.0.0.1:%d" % srv.server_address[1],
+                "mobile": "13800000000", "password": "pwd"})
+            self.assertEqual(r.status_code, 200, r.text)
+            # 后续接口走探测到的 /api 前缀
+            r = s.post(self.app_base + "/api/fxy/jdy-login", json={"account": "u", "password": "p"})
+            self.assertEqual(r.status_code, 200, r.text)
+            r = s.get(self.app_base + "/api/fxy/accounts")
+            self.assertEqual(r.status_code, 200, r.text)
+        finally:
+            srv.shutdown()
 
 
 if __name__ == "__main__":

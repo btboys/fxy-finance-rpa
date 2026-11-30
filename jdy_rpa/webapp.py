@@ -122,7 +122,7 @@ def _fxy(sess: dict) -> dict | None:
 def _fxy_call(fxy: dict, method: str, path: str, body: dict | None = None, timeout=(10, 1800)):
     """调用纷析云服务端接口（带 v5token 授权头），解包 JsonResult。"""
     resp = requests.request(
-        method, fxy["base"] + path,
+        method, fxy["api"] + path,
         json=body, headers={"v5token": fxy["token"]}, timeout=timeout,
     )
     try:
@@ -466,12 +466,24 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "请输入纷析云账号和密码"})
                 return
             try:
-                resp = requests.post(base + "/login",
-                                     data={"mobile": mobile, "password": password, "device": "pc"},
-                                     timeout=(10, 30))
-                body = resp.json()
-            except (requests.RequestException, ValueError) as e:
+                # 兼容两种部署：后端直连（/login）与前端 nginx 代理（/api/login，SPA 根路径返回 HTML）
+                body = None
+                api_base = base
+                for prefix in ("", "/api"):
+                    try:
+                        resp = requests.post(base + prefix + "/login",
+                                             data={"mobile": mobile, "password": password, "device": "pc"},
+                                             timeout=(10, 30))
+                        body = resp.json()
+                        api_base = base + prefix
+                        break
+                    except ValueError:
+                        continue
+            except requests.RequestException as e:
                 self._json(HTTPStatus.BAD_GATEWAY, {"error": f"连接纷析云失败：{e}"})
+                return
+            if body is None:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": "服务器返回非 JSON，请检查服务器地址是否正确"})
                 return
             if not body.get("success"):
                 self._json(HTTPStatus.UNAUTHORIZED, {"error": body.get("msg") or "账号或密码错误"})
@@ -492,7 +504,7 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     SESSIONS[sid] = sess
                 cookie = f"{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax"
-            sess["fxy"] = {"base": base, "token": token, "user": user.get("realName") or mobile, "jdy": False}
+            sess["fxy"] = {"base": base, "api": api_base, "token": token, "user": user.get("realName") or mobile, "jdy": False}
             self._json(HTTPStatus.OK, {"user": sess["fxy"]["user"], "baseUrl": base}, cookie=cookie)
             return
         if path == "/api/fxy/jdy-login":
