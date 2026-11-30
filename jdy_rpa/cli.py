@@ -106,6 +106,26 @@ def cmd_desktop(args) -> int:
     return main()
 
 
+def cmd_basedata(args) -> int:
+    client = _client(args)
+    try:
+        item = client.open_account(args.acct)
+        data = client.base_data()
+    except JdyError as e:
+        print(f"基础资料获取失败 [{e.code}]: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        _print({"account": item, "baseData": data})
+        return 0
+    print(f"账套: {item.get('name')} ({item.get('acctId')})")
+    for name, rows in data.items():
+        print(f"  {name}: {len(rows)}")
+        for row in rows[:3]:
+            label = row.get("name") or row.get("desc") or row.get("number") or row.get("id") if isinstance(row, dict) else row
+            print(f"    - {label}")
+    return 0
+
+
 def cmd_web(args) -> int:
     from .webapp import serve
 
@@ -145,6 +165,11 @@ def build_parser() -> argparse.ArgumentParser:
     acct = sub.add_parser("accounts", help="云会计账套列表（需产品会话）")
     acct.add_argument("--product-type", default=ACCT_PRODUCT)
     acct.set_defaults(func=cmd_accounts)
+
+    bd = sub.add_parser("basedata", help="获取账套基础资料（科目/凭证字/币别/辅助核算/现金流量等）")
+    bd.add_argument("--acct", help="账套 ID，缺省取第一个账套")
+    bd.add_argument("--json", action="store_true", help="输出完整 JSON")
+    bd.set_defaults(func=cmd_basedata)
 
     web = sub.add_parser("web", help="启动本地 Web 界面")
     web.add_argument("--host", default="127.0.0.1")

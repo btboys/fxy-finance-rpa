@@ -134,3 +134,33 @@ pwsh packaging/build_windows.ps1
 - Windows：SmartScreen「更多信息 → 仍要运行」；正式分发建议代码签名；`packaging/windows_installer.iss` 可配 Inno Setup 出安装包。
 - CI：`.github/workflows/desktop.yml`（手动 `gh workflow run desktop.yml` 或 push tag）在真实 macOS/Windows runner 上构建并自测，产物 `JdyRpa-macos.zip`、`JdyRpa.exe`、`JdyRpa-Setup-<ver>.exe`。
   自测即 `--self-test`：起服务 → 校验静态页含登录表单 → `/api/me` 返回 401 → 写 `%TEMP%/jdyrpa-selftest.json` → 退出码判定。
+
+## 账套基础资料
+
+```bash
+python3 -m jdy_rpa --cookie-file ~/.jdy-rpa/cookies.json basedata --acct 79434914931206
+python3 -m jdy_rpa basedata --acct 79434914931206 --json | jq .
+```
+
+进入账套链路（`JdyClient.open_account`）：
+
+```
+POST /auth/exchangeToken {authCode}          -> access_token / refresh_token
+GET  /user/start?siId=<acctId>&companycoid=<dbId>&buId=<buId>&isHangxin=false   (302)
+POST /auth/refresh {refresh_token}           -> 账套级 token
+POST /jdy-fi/<acctId>/sys/v1/init            -> 账套初始化
+```
+
+已确认的基础资料接口（前缀 `/jdy-fi/<acctId>`，头 `app-token`）：
+
+| 资料 | 接口 | 实测 |
+|---|---|---|
+| 科目 | `GET /bs/v1/account/list` | 67 条 |
+| 科目类别 | `GET /bs/v1/account-class` | 5 条 |
+| 凭证字 | `GET /bs/v1/vch-group` | 1 条（记/记账凭证） |
+| 币别 | `GET /bs/v1/currency` | 1 条（人民币） |
+| 辅助核算类别/项目 | `GET /gl/v1/itemClass`、`GET /gl/v1/item/page` | 该账套 0 条 |
+| 现金流量项目 | `GET /rpt/v1/cashflow/item` | 3 棵顶级树 |
+| 往来科目 | `GET /gl/v1/current-account` | 6 条 |
+
+进账套前会清理继承来的 `ysSession/app-token/dbId/siId` 等旧 cookie，否则实时会话与旧 cookie 冲突，接口返回 `3000003002 未登录或登录信息已过期`。

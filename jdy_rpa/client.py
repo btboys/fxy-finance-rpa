@@ -280,6 +280,17 @@ class JdyClient:
                 return item
         return None
 
+    _VIP_COOKIES = ("ysSession", "app-token", "dbId", "siId", "authCode", "group", "grp", "serviceType")
+
+    def _clear_vip_cookies(self) -> None:
+        """清掉历史 vip 会话 cookie，避免与本轮实时下发的新会话冲突。"""
+        jar = self.s.cookies
+        for cookie in list(jar):
+            if cookie.name in self._VIP_COOKIES and "vip1-hz" in (cookie.domain or ""):
+                jar.clear(cookie.domain, cookie.path, cookie.name)
+            elif cookie.name in self._VIP_COOKIES and cookie.domain in (".jdy.com", "jdy.com"):
+                jar.clear(cookie.domain, cookie.path, cookie.name)
+
     def enter_cloud_accounting(self, product_type: str = ACCT_PRODUCT) -> dict:
         """工作台服务入口 -> 云会计产品会话 -> 账套列表。
 
@@ -290,6 +301,7 @@ class JdyClient:
             POST /acct/employee.do?m=findCurrentEmp -> set-cookie dbId / siId
             POST /acct/bu.do?m=list -> 账套
         """
+        self._clear_vip_cookies()
         item = self.cloud_service()
         if not item:
             raise VipAuthError("当前企业未开通云会计/进销存服务")
@@ -309,6 +321,98 @@ class JdyClient:
             raise_on_error=False,
         )
         return self.vip_accounts(product_type)
+
+    # ---------- 账套（jdy-fi 产品接口） ----------
+
+    def open_account(self, account_id: str | None = None) -> dict:
+        """进入指定账套，换取 jdy-fi 产品接口 token，并初始化该账套。
+
+        account_id 为账套 ID（账套列表里的 acctId/dbid）；为空时取第一个账套。
+        """
+        data = self.enter_cloud_accounting()
+        items = (data or {}).get("items") or []
+        if not items:
+            raise VipAuthError("账套列表为空")
+        if account_id:
+            item = next((i for i in items if str(i.get("acctId")) == str(account_id)), None)
+            if item is None:
+                raise VipAuthError(f"账套 {account_id} 不在列表中", payload=items)
+        else:
+            item = items[0]
+        headers = {"Origin": VIP_HOST, "Referer": VIP_HOST + "/mulAcct/dist/index.html", "Content-Type": "application/json"}
+        auth_code = self.s.cookies.get("authCode")
+        ex = self.s.post(
+            VIP_HOST + "/auth/exchangeToken",
+            json={"authCode": auth_code},
+            headers={**headers, "app-token": self.s.cookies.get("app-token", "")},
+            timeout=self.timeout,
+        ).json()
+        tokens = (ex or {}).get("data") or {}
+        if not tokens.get("refresh_token"):
+            raise VipAuthError("exchangeToken 未返回 refresh_token", payload=ex)
+        start_url = item.get("url") or ""
+        sep = "&" if "?" in start_url else "?"
+        self.s.get(
+            VIP_HOST + start_url + f"{sep}buId={item.get('buId')}&isHangxin=false",
+            allow_redirects=False,
+            timeout=self.timeout,
+        )
+        refreshed = self.s.post(
+            VIP_HOST + "/auth/refresh",
+            json={"refresh_token": tokens["refresh_token"]},
+            headers=headers,
+            timeout=self.timeout,
+        ).json()
+        token = (((refreshed or {}).get("data") or {}).get("access_token")) or ""
+        if not token:
+            raise VipAuthError("刷新产品 token 失败", payload=refreshed)
+        self.account_id = str(item.get("acctId"))
+        self._fi_base = f"{VIP_HOST}/jdy-fi/{self.account_id}"
+        self._fi_token = token
+        self._fi_headers = headers
+        self.fi("POST", "/sys/v1/init", {})
+        return item
+
+    def fi(self, method: str, path: str, body: Any = None, params: dict | None = None) -> Any:
+        base = getattr(self, "_fi_base", None)
+        if not base:
+            raise VipAuthError("尚未进入账套，请先调用 open_account()")
+        resp = self.s.request(
+            method,
+            base + path,
+            json=body if body is not None else None,
+            params=params,
+            headers={**self._fi_headers, "app-token": self._fi_token},
+            timeout=self.timeout,
+        )
+        try:
+            data = resp.json()
+        except ValueError:
+            raise JdyError(f"账套接口返回非 JSON ({resp.status_code})")
+        if str(data.get("errcode")) != "0":
+            raise JdyError(data.get("description") or data.get("msg") or "账套接口错误", str(data.get("errcode")), data)
+        return data.get("data")
+
+    def base_data(self) -> dict:
+        """基础资料：科目 / 科目类别 / 凭证字 / 币别 / 辅助核算 / 现金流量项目 / 往来科目。"""
+        kinds = {
+            "accounts": ("GET", "/bs/v1/account/list"),
+            "accountClasses": ("GET", "/bs/v1/account-class"),
+            "voucherWords": ("GET", "/bs/v1/vch-group"),
+            "currencies": ("GET", "/bs/v1/currency"),
+            "auxClasses": ("GET", "/gl/v1/itemClass"),
+            "auxItems": ("GET", "/gl/v1/item/page", {"page": 1, "rows": 500}),
+            "cashflowItems": ("GET", "/rpt/v1/cashflow/item"),
+            "currentAccounts": ("GET", "/gl/v1/current-account"),
+        }
+        out = {}
+        for name, spec in kinds.items():
+            method, path, *rest = spec
+            params = rest[0] if rest else None
+            data = self.fi(method, path, params=params)
+            rows = (data or {}).get("rows") if isinstance(data, dict) else data
+            out[name] = rows if rows is not None else data
+        return out
 
     # ---------- 会话持久化 ----------
 
