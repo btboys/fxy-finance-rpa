@@ -210,6 +210,59 @@ class Handler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/vouchers":
+            _, sess = self._session()
+            if not sess:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "未登录"})
+                return
+            from urllib.parse import parse_qs, urlparse
+
+            qs = parse_qs(urlparse(self.path).query)
+            acct = (qs.get("acct") or [""])[0]
+            to_period = (qs.get("to") or [""])[0]
+            from_period = (qs.get("from") or [""])[0] or to_period
+            try:
+                page = max(1, int((qs.get("page") or ["1"])[0]))
+            except ValueError:
+                page = 1
+            client: JdyClient = sess["client"]
+            try:
+                if not getattr(client, "_fi_base", None) or getattr(client, "account_id", None) != str(acct):
+                    client.open_account(acct or None)
+                data = client.vouchers(from_period, to_period, page=page, page_size=50)
+            except VipAuthError as e:
+                self._json(HTTPStatus.CONFLICT, {"error": str(e), "raw": e.payload})
+                return
+            except JdyError as e:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e), "code": e.code})
+                return
+            rows = [
+                {
+                    "voucherNo": r.get("voucherNo"),
+                    "date": r.get("date"),
+                    "period": r.get("yearPeriod"),
+                    "explanation": r.get("explanation"),
+                    "debit": r.get("debitTotal"),
+                    "credit": r.get("creditTotal"),
+                    "userName": r.get("userName"),
+                    "checked": r.get("checked"),
+                    "checkName": r.get("checkName"),
+                    "posted": r.get("posted"),
+                }
+                for r in (data.get("rows") or [])
+            ]
+            self._json(
+                HTTPStatus.OK,
+                {
+                    "records": data.get("records"),
+                    "pages": data.get("totalPage"),
+                    "page": data.get("page", page),
+                    "totalDebit": data.get("totalDebit"),
+                    "totalCredit": data.get("totalCredit"),
+                    "rows": rows,
+                },
+            )
+            return
         if path == "/api/accounts":
             _, sess = self._session()
             if not sess:

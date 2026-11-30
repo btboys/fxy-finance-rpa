@@ -177,3 +177,14 @@ GET /api/basedata?acct=<账套ID>
 ```
 
 界面上点击账套行即调用该接口并渲染 10 类基础资料（带条数、关键字筛选、标签切换）；CLI `basedata --acct` 取同一份数据。
+
+## 凭证列表
+
+```bash
+curl 'http://127.0.0.1:8765/api/vouchers?acct=79416915946985&from=202501&to=202512&page=1'
+```
+
+底层：`GET /jdy-fi/<acctId>/gl/v1/voucher/list?page=&pageSize=&fromPeriod=&toPeriod=&...`（其余参数为页面默认空值）。
+返回 `{records, pages, page, totalDebit, totalCredit, rows:[{voucherNo,date,period,explanation,debit,credit,userName,checked,checkName,posted}]}`。
+
+界面点击账套后自动多出「凭证列表」卡片：期间范围（默认本年 1 月至账套当前期间）、查询、上一页/下一页、合计借/贷与状态（已审核/未审核 · 已过账）。

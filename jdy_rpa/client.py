@@ -396,6 +396,49 @@ class JdyClient:
             raise JdyError(data.get("description") or data.get("msg") or "账套接口错误", str(data.get("errcode")), data)
         return data.get("data")
 
+    def vouchers(
+        self,
+        from_period: int | str,
+        to_period: int | str,
+        page: int = 1,
+        page_size: int = 50,
+        **filters: Any,
+    ) -> dict:
+        """凭证列表：GET /gl/v1/voucher/list（需已 open_account）。"""
+        params: dict[str, Any] = {
+            "page": page,
+            "pageSize": page_size,
+            "sidx": "date",
+            "sord": "asc",
+            "dateType": 1,
+            "groupId": 0,
+            "vchNumber": "",
+            "status": "",
+            "voucherSource": 0,
+            "explanation": "",
+            "remarkType": 0,
+            "remark": "",
+            "accountId": "",
+            "itemClassId": 0,
+            "itemId": 0,
+            "currency": "",
+            "fromAmount": "",
+            "toAmount": "",
+            "fromAmountFor": "",
+            "toAmountFor": "",
+            "userName": "",
+            "checkName": "",
+            "isCur": 1,
+            "isQtyaux": 1,
+            "fromPeriod": from_period,
+            "toPeriod": to_period,
+            "queryString": "",
+            "voucherAccountItem": "false",
+        }
+        params.update({k: v for k, v in filters.items() if v is not None})
+        data = self.fi("GET", "/gl/v1/voucher/list", params=params)
+        return data or {}
+
     def account_info(self) -> dict:
         """账套基本信息：GET /basedata/initParams?m=getSystemParams（需已 open_account）。"""
         if not getattr(self, "_fi_base", None):

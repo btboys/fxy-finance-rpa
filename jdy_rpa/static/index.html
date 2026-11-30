@@ -105,6 +105,22 @@
       <input class="bdfilter" id="bdFilter" type="text" placeholder="筛选…" autocomplete="off">
       <div id="bdBody"></div>
     </div>
+
+    <div class="card hidden" id="vchCard">
+      <h2>凭证列表 <span class="muted" id="vchTitle"></span></h2>
+      <div class="row" style="margin-bottom:12px">
+        <label for="vchFrom" style="margin:0">期间</label>
+        <input id="vchFrom" type="text" inputmode="numeric" style="width:100px;margin:0" placeholder="202501">
+        <span class="muted">至</span>
+        <input id="vchTo" type="text" inputmode="numeric" style="width:100px;margin:0" placeholder="202512">
+        <button id="vchQuery" class="primary" type="button">查询</button>
+        <span class="muted" id="vchMeta"></span>
+        <span class="grow"></span>
+        <button id="vchPrev" type="button">上一页</button>
+        <button id="vchNext" type="button">下一页</button>
+      </div>
+      <div id="vchBody"></div>
+    </div>
   </section>
 </div>
 
@@ -312,6 +328,59 @@ function renderBd() {
   box.innerHTML = `<div class="tablewrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>${more}`;
 }
 
+let vchState = { acct: null, from: "", to: "", page: 1, pages: 1, records: 0 };
+
+function vchStatus(r) {
+  const parts = [];
+  parts.push(r.checked ? "已审核" : "未审核");
+  if (r.posted) parts.push("已过账");
+  return parts.join(" · ");
+}
+
+async function loadVouchers() {
+  if (!vchState.acct) return;
+  $("vchBody").innerHTML = '<div class="empty">加载凭证…</div>';
+  $("vchMeta").textContent = "";
+  try {
+    const q = new URLSearchParams({ acct: vchState.acct, from: vchState.from, to: vchState.to, page: String(vchState.page) });
+    const data = await api(`/api/vouchers?${q.toString()}`);
+    vchState.pages = data.pages || 1;
+    vchState.records = data.records || 0;
+    vchState.page = data.page || 1;
+    $("vchMeta").textContent = `共 ${vchState.records} 张 · 第 ${vchState.page}/${vchState.pages} 页 · 借 ${data.totalDebit ?? "-"} / 贷 ${data.totalCredit ?? "-"}`;
+    $("vchPrev").disabled = vchState.page <= 1;
+    $("vchNext").disabled = vchState.page >= vchState.pages;
+    const rows = data.rows || [];
+    if (!rows.length) { $("vchBody").innerHTML = '<div class="empty">该期间没有凭证</div>'; return; }
+    const head = ["日期", "凭证字号", "摘要", "借方合计", "贷方合计", "制单人", "状态"]
+      .map(t => `<th>${t}</th>`).join("");
+    const body = rows.map(r => `<tr>
+        <td>${escapeHtml(r.date ?? "")}</td>
+        <td>${escapeHtml(r.voucherNo ?? "")}</td>
+        <td>${escapeHtml(r.explanation ?? "")}</td>
+        <td style="text-align:right">${escapeHtml(r.debit ?? "")}</td>
+        <td style="text-align:right">${escapeHtml(r.credit ?? "")}</td>
+        <td>${escapeHtml(r.userName ?? "")}</td>
+        <td>${escapeHtml(vchStatus(r))}</td>
+      </tr>`).join("");
+    $("vchBody").innerHTML = `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  } catch (e) {
+    $("vchBody").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
+    showAlert(e.message, "error", e.body && e.body.raw);
+  }
+}
+
+function resetVouchers(acctId, curPeriod) {
+  const period = String(curPeriod || "").replace(/[^0-9]/g, "");
+  const year = period.slice(0, 4);
+  vchState = { acct: acctId, from: year ? year + "01" : "", to: period || "", page: 1, pages: 1, records: 0 };
+  $("vchCard").classList.remove("hidden");
+  $("vchFrom").value = vchState.from;
+  $("vchTo").value = vchState.to;
+  $("vchBody").innerHTML = "";
+  loadVouchers();
+}
+
 async function loadBaseData(acctId) {
   bdState = { acct: acctId, payload: null, active: "accounts", filter: "" };
   $("bdCard").classList.remove("hidden");
@@ -323,6 +392,7 @@ async function loadBaseData(acctId) {
     const data = await api(`/api/basedata?acct=${encodeURIComponent(acctId)}`);
     bdState.payload = data;
     renderBd();
+    resetVouchers(acctId, (data.info || {}).CURPERIOD);
   } catch (e) {
     $("bdTitle").textContent = "";
     $("bdBody").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`;
@@ -331,6 +401,14 @@ async function loadBaseData(acctId) {
 }
 
 $("bdFilter").addEventListener("input", (e) => { bdState.filter = e.target.value; renderBd(); });
+$("vchQuery").addEventListener("click", () => {
+  vchState.from = $("vchFrom").value.trim();
+  vchState.to = $("vchTo").value.trim() || vchState.from;
+  vchState.page = 1;
+  loadVouchers();
+});
+$("vchPrev").addEventListener("click", () => { if (vchState.page > 1) { vchState.page -= 1; loadVouchers(); } });
+$("vchNext").addEventListener("click", () => { if (vchState.page < vchState.pages) { vchState.page += 1; loadVouchers(); } });
 $("accounts").addEventListener("click", (e) => {
   const tr = e.target.closest("tr[data-acct]");
   if (tr && tr.dataset.acct) loadBaseData(tr.dataset.acct);
