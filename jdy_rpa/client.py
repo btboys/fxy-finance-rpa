@@ -327,11 +327,18 @@ class JdyClient:
 
     # ---------- 账套（jdy-fi 产品接口） ----------
 
-    def open_account(self, account_id: str | None = None) -> dict:
+    def open_account(self, account_id: str | None = None, max_age: float = 300.0) -> dict:
         """进入指定账套，换取 jdy-fi 产品接口 token，并初始化该账套。
 
         account_id 为账套 ID（账套列表里的 acctId/dbid）；为空时取第一个账套。
         """
+        if (
+            account_id
+            and getattr(self, "account_id", None) == str(account_id)
+            and getattr(self, "_fi_token", None)
+            and (time.time() - getattr(self, "_opened_at", 0)) < max_age
+        ):
+            return getattr(self, "_account_item", {}) or {}
         data = self.enter_cloud_accounting()
         items = (data or {}).get("items") or []
         if not items:
@@ -374,6 +381,8 @@ class JdyClient:
         self._fi_token = token
         self._fi_headers = headers
         self.fi("POST", "/sys/v1/init", {})
+        self._opened_at = time.time()
+        self._account_item = item
         return item
 
     def fi(self, method: str, path: str, body: Any = None, params: dict | None = None) -> Any:

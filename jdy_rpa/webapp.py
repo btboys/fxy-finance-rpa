@@ -58,7 +58,12 @@ def restore_session() -> None:
     info = (corp or {}).get("corpInfo") or {}
     sid = secrets.token_urlsafe(24)
     with LOCK:
-        SESSIONS[sid] = {"client": client, "services": _services_payload(client), "account": info.get("userName")}
+        SESSIONS[sid] = {
+            "client": client,
+            "services": _services_payload(client),
+            "account": info.get("userName"),
+            "lock": threading.Lock(),
+        }
         RESTORED_SID = sid
 
 
@@ -182,9 +187,10 @@ class Handler(BaseHTTPRequestHandler):
             acct = (parse_qs(urlparse(self.path).query).get("acct") or [""])[0]
             client: JdyClient = sess["client"]
             try:
-                item = client.open_account(acct or None)
-                info = client.account_info()
-                data = client.base_data()
+                with sess["lock"]:
+                    item = client.open_account(acct or None)
+                    info = client.account_info()
+                    data = client.base_data()
             except VipAuthError as e:
                 self._json(HTTPStatus.CONFLICT, {"error": str(e), "raw": e.payload})
                 return
@@ -227,9 +233,10 @@ class Handler(BaseHTTPRequestHandler):
                 page = 1
             client: JdyClient = sess["client"]
             try:
-                if not getattr(client, "_fi_base", None) or getattr(client, "account_id", None) != str(acct):
-                    client.open_account(acct or None)
-                data = client.vouchers(from_period, to_period, page=page, page_size=50)
+                with sess["lock"]:
+                    if not getattr(client, "_fi_base", None) or getattr(client, "account_id", None) != str(acct):
+                        client.open_account(acct or None)
+                    data = client.vouchers(from_period, to_period, page=page, page_size=50)
             except VipAuthError as e:
                 self._json(HTTPStatus.CONFLICT, {"error": str(e), "raw": e.payload})
                 return
@@ -311,7 +318,7 @@ class Handler(BaseHTTPRequestHandler):
             sid = secrets.token_urlsafe(24)
             services = _services_payload(client)
             with LOCK:
-                SESSIONS[sid] = {"client": client, "services": services, "account": account}
+                SESSIONS[sid] = {"client": client, "services": services, "account": account, "lock": threading.Lock()}
             self._json(
                 HTTPStatus.OK,
                 {"corp": _corp_payload(client), "services": services},
