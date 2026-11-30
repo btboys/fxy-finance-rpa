@@ -199,6 +199,7 @@
           <button data-t="coa">科目</button>
           <button data-t="aux">辅助核算</button>
           <button data-t="init">初始余额</button>
+          <button data-t="asset">资产</button>
           <button data-t="other">基础设置</button>
         </div>
         <span class="tmeta" id="tabMeta"></span>
@@ -402,6 +403,7 @@ function renderTab() {
   if (tab === "coa") renderCoa();
   if (tab === "aux") renderAux();
   if (tab === "init") renderInit();
+  if (tab === "asset") { loadAssets(); return; }
   if (tab === "other") renderOther();
 }
 
@@ -527,6 +529,53 @@ function renderInit() {
       <td>${r.dc === 1 ? "借" : r.dc === -1 ? "贷" : "—"}</td></tr>`).join("")}</tbody></table>`
     : '<div class="empty">该账套没有现金流量初始余额</div>'}`;
   $("pfoot").textContent = `财务初始余额 ${finRows} 行 · 现金流量初始余额 ${cash.length} 行`;
+}
+
+/* ---------- 资产 ---------- */
+async function loadAssets() {
+  if (!state.acct) return;
+  $("pane").innerHTML = '<div class="empty">加载资产数据…</div>';
+  $("tabMeta").textContent = "";
+  try {
+    const period = (state.info && state.info.CURPERIOD) || "";
+    const q = new URLSearchParams({ acct: state.acct, period: String(period), page: "1" });
+    const d = await api(`/api/assets?${q}`);
+    state.assets = d;
+    $("tabMeta").textContent = `期间 ${d.period} · 卡片 ${d.records ?? 0} · 类别 ${(d.types || []).length}`;
+    const rows = d.rows || [];
+    const types = d.types || [];
+    const cards = rows.length
+      ? `<table>
+          <thead><tr class="sectitle"><th colspan="10">资产卡片</th></tr>
+            <tr><th>编码</th><th>名称</th><th>类别</th><th>使用部门</th><th>启用日期</th>
+            <th class="r">原值</th><th class="r">累计折旧</th><th class="r">净值</th><th class="r">月折旧</th><th>状态</th></tr></thead>
+          <tbody>${rows.map((r) => `<tr>
+            <td class="num">${esc(r.number)}</td><td>${esc(r.name)}</td>
+            <td class="muted">${esc(r.typeName || "")}</td>
+            <td class="muted">${esc(r.departmentName || "")}</td>
+            <td class="num">${esc(r.beginDate || "")}</td>
+            <td class="r num">${money(r.orgVal)}</td>
+            <td class="r num">${money(r.deprService)}</td>
+            <td class="r num">${money(r.netValEnd)}</td>
+            <td class="r num">${money(r.perDepreciation)}</td>
+            <td>${r.state === 1 ? '<span class="pill g">使用中</span>' : `<span class="pill">${esc(r.state)}</span>`}</td>
+          </tr>`).join("")}</tbody></table>`
+      : '<div class="empty">该账套没有固定资产卡片</div>';
+    const typeTable = types.length
+      ? `<table>
+          <thead><tr class="sectitle"><th colspan="4">资产类别</th></tr>
+            <tr><th>编码</th><th>名称</th><th class="r">折旧年限</th><th class="r">残值率</th></tr></thead>
+          <tbody>${types.map((t) => `<tr>
+            <td class="num">${esc(t.number)}</td><td>${esc(t.name)}</td>
+            <td class="r num">${esc(t.usageYear ?? "")}</td>
+            <td class="r num">${t.salvageRate != null ? (Number(t.salvageRate) * 100).toFixed(0) + "%" : ""}</td>
+          </tr>`).join("")}</tbody></table>`
+      : "";
+    $("pane").innerHTML = cards + typeTable;
+    $("pfoot").textContent = `期间 ${d.period} · 卡片 ${d.records ?? 0} 张 · 类别 ${types.length} 类`;
+  } catch (e) {
+    $("pane").innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+  }
 }
 
 /* ---------- 基础设置 ---------- */

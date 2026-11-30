@@ -448,6 +448,27 @@ class JdyClient:
         data = self.fi("GET", "/gl/v1/voucher/list", params=params)
         return data or {}
 
+    def asset_types(self) -> list:
+        """固定资产类别：GET /fa/v1/type。"""
+        data = self.fi("GET", "/fa/v1/type")
+        return (data or {}).get("rows") or []
+
+    def asset_cards(self, period: int | str, page: int = 1, rows: int = 50, **filters: Any) -> dict:
+        """固定资产卡片：POST /fa/v1/card/list（period = 查询期间，如 202412）。"""
+        body: dict[str, Any] = {
+            "addPeriodBefore": period,
+            "page": page,
+            "pageSize": rows,
+            "number": "",
+            "name": "",
+            "deptIds": [],
+            "typeIds": [],
+            "beginDateFrom": None,
+            "beginDateTo": None,
+        }
+        body.update({k: v for k, v in filters.items() if v is not None})
+        return self.fi("POST", "/fa/v1/card/list", body) or {}
+
     def account_info(self) -> dict:
         """账套基本信息：GET /basedata/initParams?m=getSystemParams（需已 open_account）。"""
         if not getattr(self, "_fi_base", None):

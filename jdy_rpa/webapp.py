@@ -216,6 +216,75 @@ class Handler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/assets":
+            _, sess = self._session()
+            if not sess:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "未登录"})
+                return
+            from urllib.parse import parse_qs, urlparse
+
+            qs = parse_qs(urlparse(self.path).query)
+            acct = (qs.get("acct") or [""])[0]
+            period = (qs.get("period") or [""])[0]
+            try:
+                page = max(1, int((qs.get("page") or ["1"])[0]))
+            except ValueError:
+                page = 1
+            client: JdyClient = sess["client"]
+            try:
+                with sess["lock"]:
+                    if not getattr(client, "_fi_base", None) or getattr(client, "account_id", None) != str(acct):
+                        client.open_account(acct or None)
+                    info = client.account_info()
+                    period = period or str(info.get("CURPERIOD") or "")
+                    types = client.asset_types()
+                    cards = client.asset_cards(period, page=page, rows=50)
+            except VipAuthError as e:
+                self._json(HTTPStatus.CONFLICT, {"error": str(e), "raw": e.payload})
+                return
+            except JdyError as e:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e), "code": e.code})
+                return
+            rows = []
+            for item in cards.get("rows") or []:
+                card = item.get("card") or {}
+                rows.append(
+                    {
+                        "number": card.get("number"),
+                        "name": card.get("name"),
+                        "typeName": item.get("typeName"),
+                        "departmentName": item.get("departmentName"),
+                        "beginDate": card.get("beginDate"),
+                        "orgVal": card.get("orgVal"),
+                        "deprService": card.get("deprService"),
+                        "netValEnd": card.get("netValEnd"),
+                        "perDepreciation": card.get("perDepreciation"),
+                        "lifePeriods": card.get("lifePeriods"),
+                        "usagePeriods": card.get("usagePeriods"),
+                        "salvageRate": card.get("salvageRate"),
+                        "state": card.get("state"),
+                    }
+                )
+            self._json(
+                HTTPStatus.OK,
+                {
+                    "period": period,
+                    "records": cards.get("records"),
+                    "pages": cards.get("totalPage"),
+                    "page": cards.get("page", page),
+                    "types": [
+                        {
+                            "number": x.get("number"),
+                            "name": x.get("name"),
+                            "usageYear": x.get("usageYear"),
+                            "salvageRate": x.get("salvageRate"),
+                        }
+                        for x in types
+                    ],
+                    "rows": rows,
+                },
+            )
+            return
         if path == "/api/vouchers":
             _, sess = self._session()
             if not sess:

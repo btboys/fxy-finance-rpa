@@ -323,6 +323,64 @@ app-token: <token>
 - `records` 总张数，`totalPage` 总页数；`totalDebit/totalCredit` 是**当前页**合计。
 - `checked: 0/1` 未审核/已审核；`posted` 已过账。
 
+
+---
+
+## 5.1 资产模块
+
+页面路由：`/assets/fixed-assets-cards`（卡片）、`/assets/fixed-assets-class`（类别）、`/assets/depreciation-detail-sheets`、`/assets/depreciation-summary-sheets`、`/assets/deprecition-voucher`（折旧凭证）、`/assets/fixed-assets-change-record`。
+接口命名空间：`/jdy-fi/<acctId>/fa/v1/…`。
+
+### 资产类别
+
+```http
+GET /fa/v1/type
+→ {"rows":[{"id":"7987298968143","number":"001","name":"房屋、建筑物","deprMethod":100,
+            "usageYear":20,"salvageRate":"0.05","faAcctId":…,"deprAcctId":…,"remark":""}]}
+```
+
+- `deprMethod`: `100` 平均年限法（固定资产默认）。
+- `usageYear` 折旧年限；`salvageRate` 残值率（0.05 = 5%）。
+- `faAcctId` / `deprAcctId` 固定资产科目、累计折旧科目。
+
+### 固定资产卡片
+
+```http
+POST /fa/v1/card/list
+{"addPeriodBefore":202412,"page":1,"pageSize":50,
+ "number":"","name":"","deptIds":[],"typeIds":[],
+ "beginDateFrom":null,"beginDateTo":null}
+→ {"records":22,"totalPage":1,"page":1,
+   "rows":[{"card":{...},"typeName":"房屋、建筑物","departmentName":"生产部",
+            "depreMethodName":"平均年限法","salvage":…,"involveDepreVch":…}]}
+```
+
+- **`addPeriodBefore` 是查询期间**（`YYYYMM`），必填，否则报「查询期间错误」。
+- 分页参数是 **`pageSize`**；传 `rows` 会被忽略（默认每页 10）。
+- 卡片字段（`row.card`）：
+
+| 字段 | 含义 |
+|---|---|
+| `number` / `name` | 资产编码 / 名称 |
+| `typeId` | 资产类别 ID（对应 `/fa/v1/type` 的 `id`） |
+| `beginDate` | 启用日期 `YYYY-MM-DD` |
+| `orgVal` | 原值 |
+| `orgCredit` | 原值贷方（红字/减少） |
+| `deprService` | 累计折旧 |
+| `netValBegin` / `netValEnd` | 期初 / 期末净值 |
+| `perDepreciation` | 月折旧额 |
+| `lifePeriods` / `usagePeriods` | 折旧总期数 / 已折旧期数 |
+| `salvageRate` | 残值率 |
+| `deprMethod` | 折旧方法（100 平均年限法） |
+| `state` | 1 = 使用中 |
+| `deptIds` / `depts` | 使用部门 |
+
+行级附加字段：`typeName`（类别名）、`departmentName`（部门名）、`depreMethodName`（折旧方法名）、`salvage`、`involveDepreVch`。
+
+### 折旧（已发现，未接入）
+
+`POST /fa/v1/depreciation/vch-setting`、`POST /fa/v1/depreciation/vch`、`POST /fa/v1/depreciation/gen-voucher`（折旧凭证生成）；折旧明细/汇总表在 `/assets/depreciation-detail-sheets`、`/assets/depreciation-summary-sheets` 页面的分包中，尚未抓取请求参数。
+
 ---
 
 ## 6. 本仓库的 HTTP 服务（本地 `127.0.0.1:8765`）
@@ -336,6 +394,7 @@ app-token: <token>
 | GET | `/api/me` | — | `{corp, services}`；无会话但 cookie 文件有效时自动恢复并下发 sid |
 | GET | `/api/accounts` | — | `{accounts:{total, items:[{acctId,number,name,year,period,modifyName,modifyTime}]}}`；产品会话缺失时抛 409 并附 `raw` 服务项 |
 | GET | `/api/basedata` | `?acct=<acctId>` | `{account, info, counts, data}`，`data` 含 §4 十项 + `auxItemsByClass` / `financeBalances` |
+| GET | `/api/assets` | `?acct=&period=&page=` | `{period, records, pages, page, types:[…], rows:[…]}`（卡片 + 类别） |
 | GET | `/api/vouchers` | `?acct=&from=&to=&page=` | `{records, pages, page, totalDebit, totalCredit, rows:[…]}`（行已归一化） |
 | POST | `/api/logout` | — | 清除会话 |
 
