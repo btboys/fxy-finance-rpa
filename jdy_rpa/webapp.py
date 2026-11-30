@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 import os
 import secrets
 import sys
@@ -181,9 +182,15 @@ class Handler(BaseHTTPRequestHandler):
     # ---- routes ----
     def do_GET(self):  # noqa: N802
         path = self.path.split("?")[0]
-        if path in ("/", "/index.html"):
-            body = STATIC.read_bytes()
-            self._send(HTTPStatus.OK, body, "text/html; charset=utf-8")
+        # 静态资源（React 构建产物 index.html/assets/* 与 workbench.html），限定在静态目录内
+        rel = path.lstrip("/") or "index.html"
+        root = STATIC.parent.resolve()
+        target = (root / rel).resolve()
+        if target.is_file() and root in target.parents:
+            ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+            if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+                ctype += "; charset=utf-8"
+            self._send(HTTPStatus.OK, target.read_bytes(), ctype)
             return
         if path == "/api/me":
             sid, sess = self._session()
