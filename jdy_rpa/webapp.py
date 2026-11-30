@@ -17,8 +17,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .client import ACCT_PRODUCT, JdyClient, JdyError, TwoFactorRequired, VipAuthError
+from .import_mapper import clean_subjects, clean_vouchers, load_all_vouchers
 
 import requests
+
+
+def _rows(data) -> list:
+    """接口 data 兼容 {rows:[...]} 与裸数组两种形态。"""
+    if isinstance(data, dict):
+        return data.get("rows") or []
+    if isinstance(data, list):
+        return data
+    return []
 
 def _static_file() -> Path:
     base = Path(getattr(sys, "_MEIPASS", None) or Path(__file__).parent)
@@ -403,12 +413,21 @@ class Handler(BaseHTTPRequestHandler):
             if not fxy:
                 self._json(HTTPStatus.UNAUTHORIZED, {"error": "请先授权纷析云账号"})
                 return
+            client = sess.get("client")
+            if not client:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "请先登录精斗云账号"})
+                return
             try:
-                self._json(HTTPStatus.OK, {"accounts": _fxy_call(fxy, "POST", "/sync/jdy/accounts", {})})
+                with sess["lock"]:
+                    try:
+                        data = client.vip_accounts()
+                    except VipAuthError:
+                        data = client.enter_cloud_accounting()
+                self._json(HTTPStatus.OK, {"accounts": data.get("items") or []})
+            except VipAuthError as e:
+                self._json(HTTPStatus.CONFLICT, {"error": str(e)})
             except JdyError as e:
                 self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
-            except requests.RequestException as e:
-                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"连接纷析云失败：{e}"})
             return
         self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
@@ -514,20 +533,29 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(HTTPStatus.UNAUTHORIZED, {"error": "请先授权纷析云账号"})
                 return
             data = self._body()
-            if not data.get("account") or not data.get("password"):
+            account = (data.get("account") or "").strip()
+            password = data.get("password") or ""
+            if not account or not password:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "请输入精斗云账号和密码"})
                 return
+            # 精斗云登录在客户端本地执行（释放服务端压力），会话同时供工作台浏览使用
+            client = _new_client()
             try:
-                corp = _fxy_call(fxy, "POST", "/sync/jdy/login",
-                                 {"account": data["account"], "password": data["password"]}, timeout=(10, 60))
+                client.login(account, password)
+            except TwoFactorRequired as e:
+                self._json(HTTPStatus.CONFLICT, {"error": "该账号开启二次验证，无法纯 HTTP 登录", "detail": str(e)})
+                return
             except JdyError as e:
-                self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": str(e), "code": e.code})
                 return
-            except requests.RequestException as e:
-                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"连接纷析云失败：{e}"})
+            except Exception as e:  # noqa: BLE001
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"{type(e).__name__}: {e}"})
                 return
+            sess["client"] = client
+            sess["services"] = _services_payload(client)
+            sess["account"] = account
             fxy["jdy"] = True
-            self._json(HTTPStatus.OK, {"corp": corp})
+            self._json(HTTPStatus.OK, {"corp": _corp_payload(client)})
             return
         if path == "/api/fxy/import":
             _, sess = self._session()
@@ -535,16 +563,44 @@ class Handler(BaseHTTPRequestHandler):
             if not fxy:
                 self._json(HTTPStatus.UNAUTHORIZED, {"error": "请先授权纷析云账号"})
                 return
+            client = sess.get("client")
+            if not client:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "请先登录精斗云账号"})
+                return
             data = self._body()
             if not data.get("acctId") or not data.get("companyName"):
                 self._json(HTTPStatus.BAD_REQUEST, {"error": "缺少账套或单位名称"})
                 return
+            # 拉取与清洗在客户端本地执行，服务端只接收清洗后数据建账导入
             try:
-                _fxy_call(fxy, "POST", "/sync/jdy/import", {
-                    "acctId": str(data["acctId"]),
+                with sess["lock"]:
+                    client.open_account(str(data["acctId"]))
+                    info = client.account_info()
+                    to_period = str(info.get("CURPERIOD") or "").strip()
+                    if not to_period:
+                        import datetime
+                        to_period = datetime.date.today().strftime("%Y%m")
+                    accounts = _rows(client.fi("GET", "/bs/v1/account/list", params={"expand": "true"}))
+                    classes = _rows(client.fi("GET", "/gl/v1/itemClass"))
+                    voucher_rows = load_all_vouchers(client, to_period)
+            except (JdyError, VipAuthError) as e:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": f"精斗云数据拉取失败：{e}"})
+                return
+            if not accounts:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": "精斗云账套科目数据为空，无法导入"})
+                return
+            if not voucher_rows:
+                self._json(HTTPStatus.BAD_GATEWAY, {"error": "精斗云账套凭证数据为空，无法导入"})
+                return
+            subjects = clean_subjects(accounts, {str(c.get("id")): str(c.get("name") or "") for c in classes})
+            vouchers = clean_vouchers(voucher_rows)
+            try:
+                _fxy_call(fxy, "POST", "/sync/jdy/push", {
                     "companyName": data["companyName"],
                     "vatType": data.get("vatType") or "SMALL_SCALE",
                     "accountStandard": data.get("accountStandard") or "SMALL_BUSINESS",
+                    "subjects": subjects,
+                    "vouchers": vouchers,
                 })
             except JdyError as e:
                 self._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
@@ -552,7 +608,7 @@ class Handler(BaseHTTPRequestHandler):
             except requests.RequestException as e:
                 self._json(HTTPStatus.BAD_GATEWAY, {"error": f"连接纷析云失败：{e}"})
                 return
-            self._json(HTTPStatus.OK, {"ok": True})
+            self._json(HTTPStatus.OK, {"ok": True, "subjects": len(subjects), "vouchers": len(vouchers)})
             return
         if path == "/api/fxy/logout":
             _, sess = self._session()

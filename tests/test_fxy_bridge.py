@@ -14,6 +14,46 @@ from jdy_rpa import webapp
 
 TOKEN = "tok-123"
 IMPORTED = []
+PUSHED = []
+
+JDY_ACCOUNT_ROW = {"id": "1", "number": "1001", "name": "库存现金", "dcType": "借",
+                   "groupName": "流动资产", "itemClassId": "0", "cur": ["RMB"], "cash": True}
+JDY_VOUCHER_ROW = {"voucherNo": "记-1", "date": "2025-01-31", "explanation": "销售商品",
+                   "userName": "柯清华", "checkName": "",
+                   "entries": [{"accountName": "1001 库存现金", "dc": 1, "amount": "100.00"},
+                               {"accountName": "6001 主营业务收入", "dc": 2, "amount": "100.00"}]}
+
+
+class FakeJdyClient:
+    """替身精斗云客户端：架构要求拉取在客户端本地执行，测试以替身验证清洗+push 链路。"""
+
+    def login(self, account, password):
+        return None
+
+    def corp_current(self):
+        return {"corpInfo": {"corpName": "测试企业", "userName": "u", "corpId": 1}}
+
+    def services(self, page_size=3, **kw):
+        return {"count": 1, "itemList": [{"serviceName": "云会计"}]}
+
+    def vip_accounts(self):
+        return {"items": [{"acctId": "9001", "name": "账套A", "currentPeriod": 202501}]}
+
+    def open_account(self, acct_id):
+        pass
+
+    def account_info(self):
+        return {"CURPERIOD": 202501}
+
+    def fi(self, method, path, body=None, params=None):
+        if path == "/bs/v1/account/list":
+            return {"rows": [JDY_ACCOUNT_ROW]}
+        if path == "/gl/v1/itemClass":
+            return {"rows": []}
+        return {}
+
+    def vouchers(self, from_period, to_period, page=1, page_size=50):
+        return {"rows": [JDY_VOUCHER_ROW], "totalPage": 1}
 
 
 class FakeFxy(BaseHTTPRequestHandler):
@@ -48,6 +88,9 @@ class FakeFxy(BaseHTTPRequestHandler):
         elif self.path == "/sync/jdy/import":
             IMPORTED.append(body)
             self._json({"success": True})
+        elif self.path == "/sync/jdy/push":
+            PUSHED.append(body)
+            self._json({"success": True})
         else:
             self._json({"success": False, "msg": "not found"})
 
@@ -73,6 +116,7 @@ class FxyBridgeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         webapp.restore_session = lambda: None  # 跳过真实精斗云会话恢复（避免外网请求）
+        webapp.JdyClient = FakeJdyClient  # 精斗云拉取在客户端本地执行，测试用替身
         cls.fxy = ThreadingHTTPServer(("127.0.0.1", 0), FakeFxy)
         cls.fxy_base = "http://127.0.0.1:%d" % cls.fxy.server_address[1]
         cls.app = webapp.make_server("127.0.0.1", 0)
@@ -113,12 +157,18 @@ class FxyBridgeTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["accounts"][0]["acctId"], "9001")
 
-        # 4. 批量导入（逐个账套）
+        # 4. 批量导入：客户端本地拉取+清洗后 push 清洗数据到服务端
         r = s.post(base + "/api/fxy/import", json={
             "acctId": "9001", "companyName": "账套A", "vatType": "SMALL_SCALE", "accountStandard": "SMALL_BUSINESS"})
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(IMPORTED[-1]["acctId"], "9001")
-        self.assertEqual(IMPORTED[-1]["companyName"], "账套A")
+        self.assertEqual(r.json()["subjects"], 1)
+        self.assertEqual(r.json()["vouchers"], 2)
+        pushed = PUSHED[-1]
+        self.assertEqual(pushed["companyName"], "账套A")
+        self.assertEqual(pushed["subjects"][0]["code"], "1001")
+        self.assertEqual(pushed["subjects"][0]["cash"], "是")
+        self.assertEqual(pushed["vouchers"][0]["debitAmount"], 100.0)
+        self.assertEqual(pushed["vouchers"][1]["creditAmount"], 100.0)
 
         # 5. 解除授权后接口拒绝
         s.post(base + "/api/fxy/logout")

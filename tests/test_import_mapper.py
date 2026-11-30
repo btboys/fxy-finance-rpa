@@ -1,0 +1,50 @@
+"""客户端清洗模块自检（样例取自 jdy-rpa docs/JDY-API.md 实测返回）。"""
+import unittest
+
+from jdy_rpa.import_mapper import clean_subjects, clean_vouchers, infer_encoding
+
+ACCOUNT_ROW = {
+    "id": "134007241749910", "number": "1001", "name": "库存现金", "level": 1,
+    "dcType": "借", "groupName": "流动资产", "itemClassId": "0", "cur": ["RMB"], "cash": True,
+}
+VOUCHER_ROW = {
+    "voucherNo": "记-1", "date": "2025-01-31", "explanation": "销售商品",
+    "userName": "柯清华", "checkName": "",
+    "entries": [
+        {"accountName": "1122_0019 应收账款_甲", "dc": 1, "amount": "210218.52"},
+        {"accountName": "6001 主营业务收入", "dc": 2, "amount": "210218.52"},
+    ],
+}
+
+
+class ImportMapperTest(unittest.TestCase):
+    def test_编码推断(self):
+        self.assertEqual(infer_encoding(["1001", "100101", "10010101"]), [4, 2, 2])
+        self.assertEqual(infer_encoding(["1001", "1001.001", "1001.001.001"]), [4, 3, 3])
+
+    def test_科目清洗(self):
+        out = clean_subjects([ACCOUNT_ROW], {})
+        self.assertEqual(out[0]["code"], "1001")
+        self.assertEqual(out[0]["balanceDirection"], "借")
+        self.assertEqual(out[0]["cash"], "是")
+        self.assertNotIn("currencyAccounting", out[0])  # RMB 本位币不映射
+        self.assertNotIn("auxiliaryAccounting", out[0])
+
+    def test_科目辅助核算与外币(self):
+        row = dict(ACCOUNT_ROW, number="1122", itemClassId="100", cur=["USD"])
+        out = clean_subjects([row], {"100": "客户"})
+        self.assertEqual(out[0]["auxiliaryAccounting"], "客户")
+        self.assertEqual(out[0]["currencyAccounting"], "USD")
+
+    def test_凭证清洗每分录一行(self):
+        out = clean_vouchers([VOUCHER_ROW])
+        self.assertEqual(len(out), 2)
+        self.assertEqual(out[0]["voucherNumber"], "记-1")
+        self.assertEqual(out[0]["subjectTitle"], "1122_0019 应收账款_甲")
+        self.assertEqual(out[0]["debitAmount"], 210218.52)
+        self.assertNotIn("creditAmount", out[0])
+        self.assertEqual(out[1]["creditAmount"], 210218.52)
+
+
+if __name__ == "__main__":
+    unittest.main()
