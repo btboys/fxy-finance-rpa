@@ -380,7 +380,7 @@ class JdyClient:
         self._fi_base = f"{VIP_HOST}/jdy-fi/{self.account_id}"
         self._fi_token = token
         self._fi_headers = headers
-        self.fi("POST", "/sys/v1/init", {})
+        self.init_data = self.fi("POST", "/sys/v1/init", {}) or {}
         self._opened_at = time.time()
         self._account_item = item
         return item

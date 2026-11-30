@@ -48,6 +48,8 @@ class FakeJdyClient:
     def fi(self, method, path, body=None, params=None):
         if path == "/bs/v1/account/list":
             return {"rows": [JDY_ACCOUNT_ROW]}
+        if path == "/bs/v1/account-class":
+            return {"rows": [{"name": n} for n in ("资产", "负债", "所有者权益", "成本", "损益")]}
         if path == "/gl/v1/itemClass":
             return {"rows": []}
         return {}
@@ -100,6 +102,8 @@ class FakeFxyProxied(FakeFxy):
 
     def do_POST(self):
         if self.path == "/login":
+            # 必须读完请求体，否则残留数据触发 TCP RST 污染客户端复用连接
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
@@ -108,6 +112,7 @@ class FakeFxyProxied(FakeFxy):
         if self.path.startswith("/api/"):
             self.path = self.path[4:]
             return super().do_POST()
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
         self.send_response(404)
         self.end_headers()
 
@@ -159,12 +164,15 @@ class FxyBridgeTest(unittest.TestCase):
 
         # 4. 批量导入：客户端本地拉取+清洗后 push 清洗数据到服务端
         r = s.post(base + "/api/fxy/import", json={
-            "acctId": "9001", "companyName": "账套A", "vatType": "SMALL_SCALE", "accountStandard": "SMALL_BUSINESS"})
+            "acctId": "9001", "companyName": "账套A", "vatType": "SMALL_SCALE",
+            "accountStandard": "BUSINESS", "standardAuto": True})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["subjects"], 1)
         self.assertEqual(r.json()["vouchers"], 2)
         pushed = PUSHED[-1]
         self.assertEqual(pushed["companyName"], "账套A")
+        # 自动匹配账套实际准则（类别名识别为小企业），覆盖传入的默认 BUSINESS
+        self.assertEqual(pushed["accountStandard"], "SMALL_BUSINESS")
         self.assertEqual(pushed["subjects"][0]["code"], "1001")
         self.assertEqual(pushed["subjects"][0]["cash"], "是")
         self.assertEqual(pushed["vouchers"][0]["debitAmount"], 100.0)

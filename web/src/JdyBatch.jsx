@@ -26,6 +26,8 @@ export default function JdyBatch({ onBack }) {
   const [jdy, setJdy] = useState(null);
   const [accounts, setAccounts] = useState([]);
   const [names, setNames] = useState({});
+  const [rowStd, setRowStd] = useState({});
+  const [stdAuto, setStdAuto] = useState({});
   const [status, setStatus] = useState({});
   const [selected, setSelected] = useState([]);
   const [std, setStd] = useState("SMALL_BUSINESS");
@@ -73,6 +75,8 @@ export default function JdyBatch({ onBack }) {
       const list = d.accounts || [];
       setAccounts(list);
       setNames(Object.fromEntries(list.map((a) => [a.acctId, a.name || ""])));
+      setRowStd(Object.fromEntries(list.map((a) => [a.acctId, a.standard || std])));
+      setStdAuto(Object.fromEntries(list.map((a) => [a.acctId, true])));
       setStatus({});
       setProgress(null);
     } catch (e) { message.error(e.message); }
@@ -91,7 +95,10 @@ export default function JdyBatch({ onBack }) {
       try {
         await api.importOne({
           acctId: a.acctId, companyName: (names[a.acctId] || a.name || "").trim(),
-          accountStandard: std, vatType: vat,
+          accountStandard: rowStd[a.acctId] || std, vatType: vat,
+          standardAuto: stdAuto[a.acctId] !== false,
+        }).then((d) => {
+          if (d && d.standard) setRowStd((s) => ({ ...s, [a.acctId]: d.standard }));
         });
         done += 1;
         setStatus((s) => ({ ...s, [a.acctId]: { state: "ok" } }));
@@ -111,6 +118,17 @@ export default function JdyBatch({ onBack }) {
       render: (v, r) => <>{v} <Typography.Text type="secondary" style={{ fontSize: 11 }}>{r.acctId}</Typography.Text></>,
     },
     { title: "当前期间", dataIndex: "currentPeriod", width: 90 },
+    {
+      title: "会计准则（自动匹配，可改）", width: 210,
+      render: (_, r) => (
+        <Select size="small" value={rowStd[r.acctId] || std} disabled={running} style={{ width: "100%" }}
+                options={STANDARDS.map(([value, label]) => ({ value, label }))}
+                onChange={(v) => {
+                  setRowStd((s) => ({ ...s, [r.acctId]: v }));
+                  setStdAuto((s) => ({ ...s, [r.acctId]: false }));
+                }} />
+      ),
+    },
     {
       title: "新账套单位名称（可改）", width: 260,
       render: (_, r) => (
@@ -193,8 +211,11 @@ export default function JdyBatch({ onBack }) {
 
       <Card size="small" title="3 · 选择账套批量导入">
         <Space wrap style={{ marginBottom: 12 }}>
-          <span>会计准则</span>
-          <Select value={std} onChange={setStd} style={{ width: 260 }} disabled={running}
+          <span>默认准则（未识别时）</span>
+          <Select value={std} onChange={(v) => {
+                  setStd(v);
+                  setRowStd((s) => Object.fromEntries(Object.entries(s).map(([k, old]) => [k, stdAuto[k] === false ? old : v])));
+                }} style={{ width: 260 }} disabled={running}
                   options={STANDARDS.map(([value, label]) => ({ value, label }))} />
           <span>纳税人类型</span>
           <Select value={vat} onChange={setVat} style={{ width: 140 }} disabled={running}

@@ -1,7 +1,7 @@
 """客户端清洗模块自检（样例取自 jdy-rpa docs/JDY-API.md 实测返回）。"""
 import unittest
 
-from jdy_rpa.import_mapper import clean_subjects, clean_vouchers, infer_encoding
+from jdy_rpa.import_mapper import clean_subjects, clean_vouchers, detect_standard, infer_encoding
 
 ACCOUNT_ROW = {
     "id": "134007241749910", "number": "1001", "name": "库存现金", "level": 1,
@@ -35,6 +35,19 @@ class ImportMapperTest(unittest.TestCase):
         out = clean_subjects([row], {"100": "客户"})
         self.assertEqual(out[0]["auxiliaryAccounting"], "客户")
         self.assertEqual(out[0]["currencyAccounting"], "USD")
+
+    def test_准则识别_类别名特征(self):
+        cls = lambda *names: [{"name": n} for n in names]
+        self.assertEqual(detect_standard(cls("资产", "负债", "净资产", "收入", "支出"), []), "TRADE_UNION")
+        self.assertEqual(detect_standard(cls("资产", "负债", "净资产", "收入", "费用"), []), "NONGOVERNMENTAL")
+        self.assertEqual(detect_standard(cls("资产", "负债", "共同", "所有者权益", "成本", "损益"), []), "BUSINESS")
+        self.assertEqual(detect_standard(cls("资产", "负债", "所有者权益", "成本", "损益"), ["1001", "100101"]), "SMALL_BUSINESS")
+        self.assertEqual(detect_standard(cls("资产", "负债", "所有者权益", "成本", "损益"), ["101", "10101"]), "FARMER")
+
+    def test_准则识别_候选字段优先(self):
+        self.assertEqual(detect_standard([], [], {"accountStandard": "企业会计准则"}), "BUSINESS")
+        self.assertEqual(detect_standard([], [], {"kjzd": "小企业会计准则"}), "SMALL_BUSINESS")
+        self.assertIsNone(detect_standard([], []))
 
     def test_凭证清洗每分录一行(self):
         out = clean_vouchers([VOUCHER_ROW])

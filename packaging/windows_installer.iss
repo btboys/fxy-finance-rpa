@@ -1,7 +1,7 @@
 ; Inno Setup：把 dist\JdyRpa.exe 打成安装包（可选）
 #define AppName "纷析云旧账导入"
 #define AppExe "JdyRpa.exe"
-#define AppVer "0.4.0"
+#define AppVer "0.4.1"
 
 [Setup]
 AppId={{7F1C3B52-2B7E-4A6E-9C1D-9A0B5E6C4D21}

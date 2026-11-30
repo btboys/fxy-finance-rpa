@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .client import ACCT_PRODUCT, JdyClient, JdyError, TwoFactorRequired, VipAuthError
-from .import_mapper import clean_subjects, clean_vouchers, load_all_vouchers
+from .import_mapper import clean_subjects, clean_vouchers, detect_standard, load_all_vouchers
 
 import requests
 
@@ -423,7 +423,10 @@ class Handler(BaseHTTPRequestHandler):
                         data = client.vip_accounts()
                     except VipAuthError:
                         data = client.enter_cloud_accounting()
-                self._json(HTTPStatus.OK, {"accounts": data.get("items") or []})
+                items = data.get("items") or []
+                for it in items:
+                    it["standard"] = detect_standard([], [], it)
+                self._json(HTTPStatus.OK, {"accounts": items})
             except VipAuthError as e:
                 self._json(HTTPStatus.CONFLICT, {"error": str(e)})
             except JdyError as e:
@@ -582,6 +585,7 @@ class Handler(BaseHTTPRequestHandler):
                         to_period = datetime.date.today().strftime("%Y%m")
                     accounts = _rows(client.fi("GET", "/bs/v1/account/list", params={"expand": "true"}))
                     classes = _rows(client.fi("GET", "/gl/v1/itemClass"))
+                    acct_classes = _rows(client.fi("GET", "/bs/v1/account-class"))
                     voucher_rows = load_all_vouchers(client, to_period)
             except (JdyError, VipAuthError) as e:
                 self._json(HTTPStatus.BAD_GATEWAY, {"error": f"精斗云数据拉取失败：{e}"})
@@ -594,11 +598,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             subjects = clean_subjects(accounts, {str(c.get("id")): str(c.get("name") or "") for c in classes})
             vouchers = clean_vouchers(voucher_rows)
+            # 会计准则匹配账套实际准则：类别名/编码/初始化参数识别，用户手动改过的行优先
+            detected = detect_standard(acct_classes, [s["code"] for s in subjects],
+                                       {**info, **(getattr(client, "init_data", None) or {})})
+            standard = detected if (data.get("standardAuto") and detected) else (data.get("accountStandard") or "SMALL_BUSINESS")
             try:
                 _fxy_call(fxy, "POST", "/sync/jdy/push", {
                     "companyName": data["companyName"],
                     "vatType": data.get("vatType") or "SMALL_SCALE",
-                    "accountStandard": data.get("accountStandard") or "SMALL_BUSINESS",
+                    "accountStandard": standard,
                     "subjects": subjects,
                     "vouchers": vouchers,
                 })
@@ -608,7 +616,7 @@ class Handler(BaseHTTPRequestHandler):
             except requests.RequestException as e:
                 self._json(HTTPStatus.BAD_GATEWAY, {"error": f"连接纷析云失败：{e}"})
                 return
-            self._json(HTTPStatus.OK, {"ok": True, "subjects": len(subjects), "vouchers": len(vouchers)})
+            self._json(HTTPStatus.OK, {"ok": True, "subjects": len(subjects), "vouchers": len(vouchers), "standard": standard})
             return
         if path == "/api/fxy/logout":
             _, sess = self._session()

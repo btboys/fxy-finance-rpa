@@ -74,6 +74,43 @@ def clean_vouchers(rows: list[dict]) -> list[dict]:
     return out
 
 
+def detect_standard(account_classes: list[dict], codes: list[str], extra: dict | None = None) -> str | None:
+    """识别精斗云账套实际会计准则 -> 纷析云 AccountStandard 枚举名。
+
+    依据：初始化/系统参数中的候选字段文本 > 科目类别名特征 > 编码规则首段长度。
+    识别不出返回 None，由调用方回退默认值。
+    """
+    extra = extra or {}
+    for key in ("accountStandard", "acctStandard", "accountingStandard", "kjzd", "standard", "systemName"):
+        text = str(extra.get(key) or "")
+        if not text:
+            continue
+        if "小企业" in text:
+            return "SMALL_BUSINESS"
+        if "农民" in text or "合作社" in text:
+            return "FARMER"
+        if "非营利" in text:
+            return "NONGOVERNMENTAL"
+        if "工会" in text:
+            return "TRADE_UNION"
+        if "企业" in text:
+            return "BUSINESS"
+    names = {str(c.get("name") or "") for c in account_classes}
+    has_net_assets = any("净资产" in n for n in names)
+    if has_net_assets and any("支出" in n for n in names):
+        return "TRADE_UNION"
+    if has_net_assets:
+        return "NONGOVERNMENTAL"
+    if any("共同" in n for n in names):
+        return "BUSINESS"
+    enc = infer_encoding(codes)
+    if enc and enc[0] == 3:
+        return "FARMER"
+    if names:
+        return "SMALL_BUSINESS"
+    return None
+
+
 def load_all_vouchers(client, to_period: str, from_period: str = "200001", page_size: int = 50) -> list[dict]:
     """翻页拉取全量凭证（客户端本地执行）。"""
     all_rows, page, total_page = [], 1, 1
