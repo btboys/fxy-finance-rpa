@@ -11,7 +11,8 @@ import os
 import re
 import time
 
-from ...core.errors import BridgeError
+from ...core.credentials import STORE as CRED_STORE
+from ...core.errors import BridgeError, SessionError
 from ...core.model import ImportPayload
 from ..base import LoginField, PlatformAdapter, PlatformMeta
 from .client import NmyClient
@@ -34,6 +35,7 @@ class NmyAdapter(PlatformAdapter):
 
     def __init__(self) -> None:
         self.client = NmyClient()
+        self._remember_enabled = True   # 用户勾选「记住账号密码」时为 True（默认记住）
         self._me: dict | None = None
         self._account_list: list[dict] = []
 
@@ -69,21 +71,42 @@ class NmyAdapter(PlatformAdapter):
     def login(self, credentials: dict) -> dict:
         account = (credentials.get("account") or "").strip()
         password = credentials.get("password") or ""
+        self._remember_enabled = credentials.get("remember", True) is not False
         self.client.login(account, password)
+        self._remember(account, password)
         self._build_me()
         self._save_token()
         return self._me
 
+    def _remember(self, account: str, password: str) -> None:
+        """记住账号密码（加密存储），仅当用户勾选 remember 时。"""
+        if self._remember_enabled:
+            CRED_STORE.save(self.meta.id, {"account": account, "password": password})
+        else:
+            CRED_STORE.delete(self.meta.id)
+
     def restore(self) -> dict | None:
-        if not self.client.load_token(self._token_file()):
+        # 1) 优先复用 token
+        if self.client.load_token(self._token_file()):
+            try:
+                if time.time() < self.client.expires_at or self.client.refresh():
+                    self._build_me()
+                    self._save_token()
+                    return self._me
+            except SessionError:
+                pass   # token 被顶掉/失效 → 落到密码重登
+            except Exception:  # noqa: BLE001
+                return None
+        # 2) token 不可用则用记忆的账号密码自动重登（柠檬云单会话被顶掉后可直接恢复）
+        saved = CRED_STORE.load(self.meta.id)
+        if not saved or not saved.get("account"):
             return None
         try:
-            if time.time() >= self.client.expires_at and not self.client.refresh():
-                return None
+            self.client.login(saved["account"], saved.get("password") or "")
             self._build_me()
             self._save_token()
             return self._me
-        except Exception:  # noqa: BLE001 - 无会话/网络失败都视为未登录
+        except Exception:  # noqa: BLE001 - 密码失效/网络失败均视为未登录
             return None
 
     def me(self) -> dict:

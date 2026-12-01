@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from ..core.sessions import SessionStore
+from ..fxy.client import FxyClient
 from ..platforms import registry
 from . import routes
 
@@ -34,11 +35,16 @@ STORE = SessionStore()
 
 
 def restore_session() -> None:
-    """启动时用落盘会话恢复各平台上次登录（免登录）。"""
+    """启动时用落盘会话恢复各平台上次登录与纷析云授权（免登录）。"""
     if STORE.restored_sid:
         return
     sid = None
     sess = None
+    # 纷析云授权：token 落盘，重启后自动恢复（失效会自动清除落盘文件）
+    fxy = FxyClient.restore_session()
+    if fxy:
+        sid, sess = STORE.create()
+        sess["fxy"] = fxy
     for meta in registry.list_platforms():
         adapter = registry.create(meta["id"])
         try:

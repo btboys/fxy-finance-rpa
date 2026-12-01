@@ -1,15 +1,21 @@
 """纷析云（目标系统）客户端：账号授权 + 清洗后数据 push。
 
 授权登录兼容两种部署：后端直连（/login）与前端 nginx 代理（/api/login，SPA 根路径返回 HTML）。
-凭据不落盘，授权态（v5token）仅存于本地内存会话。
+凭据不落盘；授权 token 落盘（权限 600）以便重启后免登录，失效时自动清除。
 """
 
 from __future__ import annotations
 
+import json
+import os
+
 import requests
 
+from ..core.credentials import STORE as CRED_STORE
 from ..core.errors import BridgeError
 from ..core.model import ImportPayload
+
+DEFAULT_SESSION_FILE = os.path.expanduser("~/.fxy-bridge/fxy-session.json")
 
 
 class FxyClient:
@@ -19,8 +25,58 @@ class FxyClient:
         self.token = token
         self.user = user
 
+    # ---------- 会话持久化（只存 token，不存密码） ----------
+
+    @staticmethod
+    def _session_file() -> str:
+        return os.environ.get("FXY_SESSION_FILE") or DEFAULT_SESSION_FILE
+
+    def save_session(self) -> None:
+        path = self._session_file()
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"base": self.base, "api": self.api, "token": self.token, "user": self.user},
+                          f, ensure_ascii=False, indent=2)
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
     @classmethod
-    def login(cls, base: str, mobile: str, password: str) -> "FxyClient":
+    def restore_session(cls) -> "FxyClient | None":
+        """重启后恢复授权；token 失效（接口 401）时删除落盘文件并返回 None。"""
+        path = cls._session_file()
+        try:
+            with open(path, encoding="utf-8") as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            return None
+        if not d.get("token") or not d.get("api"):
+            return None
+        client = cls(d["base"], d["api"], d["token"], d.get("user") or "")
+        try:
+            client.account_sets(page_size=1)   # 轻量校验 token 是否仍有效
+            return client
+        except BridgeError:
+            cls.clear_session()   # token 失效，落到密码重登
+        # token 失效：用加密存储的账号密码自动重新授权
+        saved = CRED_STORE.load("fxy")
+        if not saved or not saved.get("mobile"):
+            return None
+        try:
+            return cls.login(saved["base"], saved["mobile"], saved.get("password") or "", remember=True)
+        except BridgeError:
+            return None
+
+    @staticmethod
+    def clear_session() -> None:
+        try:
+            os.remove(FxyClient._session_file())
+        except OSError:
+            pass
+
+    @classmethod
+    def login(cls, base: str, mobile: str, password: str, remember: bool = True) -> "FxyClient":
         """账号授权。错误码约定：UNAUTHORIZED=账号密码错误，CONFLICT=需先改默认密码。"""
         body = None
         api_base = base
@@ -50,7 +106,14 @@ class FxyClient:
         token = resp.headers.get("Token-Value")
         if not token:
             raise BridgeError("纷析云登录未返回授权令牌")
-        return cls(base, api_base, token, user.get("realName") or mobile)
+        client = cls(base, api_base, token, user.get("realName") or mobile)
+        client.save_session()   # token 落盘，重启后免重新授权
+        # 记住账号密码（加密存储），token 过期时可自动重新授权
+        if remember:
+            CRED_STORE.save("fxy", {"base": base, "mobile": mobile, "password": password})
+        else:
+            CRED_STORE.delete("fxy")
+        return client
 
     def push(self, payload: ImportPayload) -> dict:
         """push 清洗后的标准数据，服务端建账导入（/sync/jdy/push）。"""

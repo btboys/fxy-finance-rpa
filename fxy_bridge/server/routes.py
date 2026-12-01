@@ -58,15 +58,22 @@ def _session_error(h, e: SessionError) -> None:
 # ---------- GET ----------
 
 def handle_get(h, path: str) -> bool:
-    from .app import STORE
+    from .app import COOKIE_NAME, STORE
 
     if path == "/api/platforms":
         h._json(HTTPStatus.OK, {"platforms": registry.list_platforms()})
         return True
 
     if path == "/api/fxy/me":
-        _, sess = h._session()
+        sid, sess = h._session()
+        cookie = None
         fxy = (sess or {}).get("fxy")
+        # 无 cookie 时回退到启动恢复的会话（重启后免重新授权）
+        if not fxy and STORE.restored_sid:
+            restored = STORE.get(STORE.restored_sid)
+            if restored and restored.get("fxy"):
+                sid, sess, fxy = STORE.restored_sid, restored, restored["fxy"]
+                cookie = f"{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax"
         if not fxy:
             h._json(HTTPStatus.OK, {"authorized": False})
             return True
@@ -75,7 +82,7 @@ def handle_get(h, path: str) -> bool:
             "baseUrl": fxy.base,
             "user": fxy.user,
             "platforms": list((sess.get("platforms") or {}).keys()),
-        })
+        }, cookie=cookie)
         return True
 
     m = _PLATFORM_ROUTE.match(path)
@@ -154,7 +161,7 @@ def handle_post(h, path: str) -> bool:
             h._json(HTTPStatus.BAD_REQUEST, {"error": "请输入纷析云账号和密码"})
             return True
         try:
-            fxy = FxyClient.login(base, mobile, password)
+            fxy = FxyClient.login(base, mobile, password, remember=data.get("remember", True) is not False)
         except BridgeError as e:
             status = {"UNAUTHORIZED": HTTPStatus.UNAUTHORIZED, "CONFLICT": HTTPStatus.CONFLICT}.get(
                 e.code, HTTPStatus.BAD_GATEWAY)
@@ -173,6 +180,7 @@ def handle_post(h, path: str) -> bool:
         _, sess = h._session()
         if sess:
             sess["fxy"] = None
+        FxyClient.clear_session()
         h._json(HTTPStatus.OK, {"ok": True})
         return True
 

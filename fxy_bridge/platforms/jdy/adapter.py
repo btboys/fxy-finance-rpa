@@ -9,6 +9,7 @@ import datetime
 import os
 from typing import Any
 
+from ...core.credentials import STORE as CRED_STORE
 from ...core.errors import BridgeError, SessionError
 from ...core.model import ImportPayload
 from ...core.standard import detect_standard
@@ -75,6 +76,7 @@ class JdyAdapter(PlatformAdapter):
 
     def __init__(self) -> None:
         self.client = JdyClient()
+        self._remember_enabled = True   # 用户勾选「记住账号密码」时为 True（默认记住）
         self._services: dict | None = None
         self._account: str | None = None
 
@@ -104,13 +106,19 @@ class JdyAdapter(PlatformAdapter):
     def login(self, credentials: dict) -> dict:
         account = (credentials.get("account") or "").strip()
         password = credentials.get("password") or ""
+        self._remember_enabled = credentials.get("remember", True) is not False
         self.client.login(account, password)
         self._account = account
+        if self._remember_enabled:
+            CRED_STORE.save(self.meta.id, {"account": account, "password": password})
+        else:
+            CRED_STORE.delete(self.meta.id)
         self._services = _services_payload(self.client)
         self._save_cookies()
         return {"corp": _corp_payload(self.client), "services": self._services}
 
     def restore(self) -> dict | None:
+        # 1) 先试落盘 cookie
         self._load_session_fixtures()
         try:
             corp = self.client.corp_current()
@@ -118,7 +126,15 @@ class JdyAdapter(PlatformAdapter):
             self._account = info.get("userName")
             self._services = _services_payload(self.client)
             return self.me()
-        except Exception:  # noqa: BLE001 - 无会话/网络失败都视为未登录
+        except Exception:  # noqa: BLE001 - cookie 失效则走密码重登
+            pass
+        # 2) 用加密存储的账号密码自动重登
+        saved = CRED_STORE.load(self.meta.id)
+        if not saved or not saved.get("account"):
+            return None
+        try:
+            return self.login(dict(saved, remember=True))
+        except Exception:  # noqa: BLE001 - 密码失效/网络失败均视为未登录
             return None
 
     def me(self) -> dict:

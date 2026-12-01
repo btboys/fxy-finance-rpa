@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
-  Alert, Button, Card, Col, Form, Input, Modal, Row, Select, Space, Steps, Switch, Table, Tag, Typography, message,
+  Alert, Button, Card, Checkbox, Col, Form, Input, Modal, Row, Select, Space, Steps, Switch, Table, Tag, Typography, message,
 } from "antd";
 import { api } from "./api.js";
 import { BRAND } from "./brand.js";
@@ -57,7 +57,7 @@ export default function ImportFlow({ platform, onBack }) {
   const onFxyLogin = async (v) => {
     setLoad("fxy", true);
     try {
-      const d = await api.fxyLogin(v);
+      const d = await api.fxyLogin({ ...v, remember: v.remember !== false });
       localStorage.setItem("fxy.base", d.baseUrl);
       setFxy(d);
       message.success(`${BRAND}账号授权成功`);
@@ -68,7 +68,7 @@ export default function ImportFlow({ platform, onBack }) {
   const onPlatformLogin = async (v) => {
     setLoad("platform", true);
     try {
-      const d = await api.platformLogin(platform.id, v);
+      const d = await api.platformLogin(platform.id, { ...v, remember: v.remember !== false });
       setSess(d.corp || { corpName: `${platform.name}会话已建立` });
       message.success(`${platform.name}登录成功`);
       await loadAccounts();   // 登录成功即自动加载账套（含已导入比对）
@@ -241,6 +241,9 @@ export default function ImportFlow({ platform, onBack }) {
             <Form.Item name="password" label="密码" rules={[{ required: true, message: "必填" }]}>
               <Input.Password style={{ width: 140 }} />
             </Form.Item>
+            <Form.Item name="remember" valuePropName="checked" initialValue>
+              <Checkbox>记住账号密码</Checkbox>
+            </Form.Item>
             <Form.Item>
               <Button type="primary" htmlType="submit" loading={loading.fxy}>授权</Button>
             </Form.Item>
@@ -264,6 +267,9 @@ export default function ImportFlow({ platform, onBack }) {
                   : <Input style={{ width: 160 }} />}
               </Form.Item>
             ))}
+            <Form.Item name="remember" valuePropName="checked" initialValue>
+              <Checkbox>记住账号密码</Checkbox>
+            </Form.Item>
             <Form.Item>
               <Button type="primary" htmlType="submit" loading={loading.platform} disabled={!fxy}>登录</Button>
             </Form.Item>
