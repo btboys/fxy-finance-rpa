@@ -69,6 +69,15 @@ def rsa_encrypt_password(password: str) -> str:
     return base64.b64encode(cipher).decode("ascii")
 
 
+LOGIN_LOCKED_HINTS = ("登录次数已达最大限制", "次数已达最大限制", "最大限制 20 次")
+
+
+def login_locked(message: str) -> bool:
+    """金蝶密码登录风控：同一账号密码登录次数超过上限（20 次）会被临时锁定。"""
+    text = str(message or "")
+    return any(h in text for h in LOGIN_LOCKED_HINTS)
+
+
 def _now_ms() -> int:
     return int(time.time() * 1000)
 
@@ -184,7 +193,17 @@ class JdyClient:
             "security": 1,
             "sourceFrom": "302",
         }
-        data = self.api("POST", "/workbench/api/sso/login/accountLogin", payload)
+        try:
+            data = self.api("POST", "/workbench/api/sso/login/accountLogin", payload)
+        except BridgeError as e:
+            if login_locked(str(e)):
+                raise BridgeError(
+                    "该账号密码登录次数已达金蝶上限（20 次/天），暂时无法用密码登录。"
+                    "请改用网页「验证码登录/扫码登录」进入精斗云，或等待限制解除后再试；"
+                    "客户端已有的会话在此期间仍可继续使用。",
+                    "LOGIN_LOCKED",
+                ) from None
+            raise
         data = data or {}
         if data.get("twoFactorTipType"):
             raise TwoFactorRequired("账号需要二次验证 (twoFactorTipType)", payload=data)

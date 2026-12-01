@@ -357,7 +357,26 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
       setPlatForm((s) => ({ ...s, password: "" }));
       message.success(`${platform.name}登录成功`);
     } catch (e) {
-      message.error(e.message);
+      if (e.code === "LOGIN_LOCKED") {
+        Modal.warning({
+          title: `${platform.name}密码登录已被临时限制`,
+          okText: "知道了",
+          content: (
+            <div>
+              <p>{e.message}</p>
+              <p style={{ color: "#697386", fontSize: 12, lineHeight: 1.7 }}>
+                1. 打开精斗云网页，用「验证码登录」或「扫码登录」页签进入（密码登录限制不影响这两种方式）；
+                <br />
+                2. 客户端已有会话仍然可用，不重启即可继续导入；
+                <br />
+                3. 限制一般 24 小时内自动解除，解除后客户端可再次用密码登录。
+              </p>
+            </div>
+          ),
+        });
+      } else {
+        message.error(e.message);
+      }
     } finally {
       setLoad("platform", false);
     }

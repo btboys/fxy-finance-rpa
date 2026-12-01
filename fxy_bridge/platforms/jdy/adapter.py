@@ -6,7 +6,9 @@ session 模式：HTTP 复刻登录 -> 账套列表 -> 本地拉取原始数据 -
 from __future__ import annotations
 
 import datetime
+import json
 import os
+import time
 from typing import Any
 
 from ...core.credentials import STORE as CRED_STORE
@@ -113,11 +115,37 @@ class JdyAdapter(PlatformAdapter):
         self._remember_enabled = True   # 用户勾选「记住账号密码」时为 True（默认记住）
         self._services: dict | None = None
         self._account: str | None = None
+        self._cookie_saved_at = 0.0
 
     # ---------- 会话 ----------
 
     def _cookie_jar(self) -> str | None:
         return os.environ.get("FXY_COOKIE_JAR") or os.environ.get("JDY_COOKIE_JAR")
+
+    # 密码登录被金蝶风控锁定后的冷却标记：避免每次启动都再撞一次密码登录
+    LOCK_COOLDOWN = 6 * 3600
+
+    def _lock_file(self) -> str:
+        jar = self._cookie_jar()
+        base = os.path.dirname(os.path.abspath(jar)) if jar else os.path.expanduser("~/.fxy-bridge")
+        return os.path.join(base, "jdy-login-locked.json")
+
+    def _locked_until(self) -> float:
+        try:
+            with open(self._lock_file(), encoding="utf-8") as f:
+                return float(json.load(f).get("until") or 0)
+        except (OSError, ValueError, TypeError):
+            return 0.0
+
+    def _mark_locked(self) -> None:
+        path = self._lock_file()
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"until": time.time() + self.LOCK_COOLDOWN}, f)
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
 
     def _load_session_fixtures(self) -> None:
         """调试/运维夹具：落盘 cookie 与浏览器 VIP Cookie 头。"""
@@ -129,11 +157,16 @@ class JdyAdapter(PlatformAdapter):
         if vip_cookie:
             self.client.import_vip_cookie(vip_cookie)
 
-    def _save_cookies(self) -> None:
+    def _save_cookies(self, force: bool = True) -> None:
+        """落盘会话 cookie（节流 60s）：重启优先复用 cookie，减少密码登录次数。"""
+        now = time.time()
+        if not force and now - self._cookie_saved_at < 60:
+            return
         jar = self._cookie_jar()
         if jar:
             try:
                 self.client.save_cookies(jar)
+                self._cookie_saved_at = now
             except OSError:
                 pass
 
@@ -141,7 +174,12 @@ class JdyAdapter(PlatformAdapter):
         account = (credentials.get("account") or "").strip()
         password = credentials.get("password") or ""
         self._remember_enabled = credentials.get("remember", True) is not False
-        self.client.login(account, password)
+        try:
+            self.client.login(account, password)
+        except BridgeError as e:
+            if e.code == "LOGIN_LOCKED":
+                self._mark_locked()
+            raise
         self._account = account
         if self._remember_enabled:
             CRED_STORE.save(self.meta.id, {"account": account, "password": password})
@@ -162,16 +200,23 @@ class JdyAdapter(PlatformAdapter):
             return self.me()
         except Exception:  # noqa: BLE001 - cookie 失效则走密码重登
             pass
-        # 2) 用加密存储的账号密码自动重登
+        # 2) 用加密存储的账号密码自动重登（被风控锁定后冷却期内不再重试）
         saved = CRED_STORE.load(self.meta.id)
         if not saved or not saved.get("account"):
             return None
+        if self._locked_until() > time.time():
+            return None
         try:
             return self.login(dict(saved, remember=True))
+        except BridgeError as e:
+            if e.code == "LOGIN_LOCKED":
+                self._mark_locked()
+            return None
         except Exception:  # noqa: BLE001 - 密码失效/网络失败均视为未登录
             return None
 
     def me(self) -> dict:
+        self._save_cookies(force=False)
         return {"corp": _corp_payload(self.client), "services": self._services}
 
     # ---------- 企业切换 ----------
@@ -211,6 +256,7 @@ class JdyAdapter(PlatformAdapter):
             return self.client.enter_cloud_accounting()
 
     def list_accounts(self) -> dict:
+        self._save_cookies(force=False)
         try:
             data = self._accounts_data()
         except NoCloudService as e:
@@ -245,6 +291,7 @@ class JdyAdapter(PlatformAdapter):
         凭证查询范围：账套启用期间（PERIOD）→ 当前月份+3（覆盖未结账的未来期间凭证）。
         """
         self.client.open_account(str(acct_id))
+        self._save_cookies(force=False)
         info = self.client.account_info()
         today = datetime.date.today()
         end_total = today.year * 12 + (today.month - 1) + 3

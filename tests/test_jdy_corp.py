@@ -5,8 +5,13 @@
 
 import unittest
 
+import os
+import tempfile
+import time
+
 from fxy_bridge.core.errors import BridgeError, NoCloudService, SessionError
 from fxy_bridge.platforms.jdy.adapter import JdyAdapter
+from fxy_bridge.platforms.jdy.client import login_locked
 
 CORPS = [
     {"corpId": 1542594, "corpName": "福清市众志财务科技有限公司", "userId": 5634968,
@@ -90,6 +95,33 @@ class JdyCorpTest(unittest.TestCase):
         self.assertEqual(data["items"], [])
         self.assertEqual(data["reason"], "NO_CLOUD_SERVICE")
         self.assertIn("切换", data["message"])
+
+
+class LoginLockTest(unittest.TestCase):
+    """密码登录被金蝶风控锁定的识别与冷却（避免每次启动都撞一次密码登录）。"""
+
+    def test_识别锁定错误(self):
+        self.assertTrue(login_locked("该账号密码登录次数已达最大限制 20 次。请使用验证码登录、扫码登录"))
+        self.assertTrue(login_locked("次数已达最大限制，请使用验证码登录"))
+        self.assertFalse(login_locked("账号或密码错误"))
+        self.assertFalse(login_locked(""))
+
+    def test_锁定冷却标记(self):
+        tmp = tempfile.mkdtemp(prefix="fxy-lock-")
+        old = os.environ.get("FXY_COOKIE_JAR")
+        os.environ["FXY_COOKIE_JAR"] = os.path.join(tmp, "jdy-cookies.json")
+        try:
+            adapter = JdyAdapter()
+            self.assertEqual(adapter._locked_until(), 0.0)
+            adapter._mark_locked()
+            self.assertGreater(adapter._locked_until(), time.time())
+            # 冷却标记落盘（restore 据此跳过密码重登）
+            self.assertTrue(os.path.exists(adapter._lock_file()))
+        finally:
+            if old is None:
+                os.environ.pop("FXY_COOKIE_JAR", None)
+            else:
+                os.environ["FXY_COOKIE_JAR"] = old
 
 
 if __name__ == "__main__":
