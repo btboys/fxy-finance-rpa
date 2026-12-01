@@ -6,7 +6,7 @@
 - 数据用 Fernet（AES-128-CBC + HMAC-SHA256）加密后落盘，附带版本与校验。
 - 仅在用户显式勾选「记住」时写入；写入后文件内不含明文。
 
-存储位置：~/.fxy-bridge/credentials.json（可通过 FXY_CREDENTIAL_FILE 覆盖）
+存储位置：<数据目录>/credentials.json（数据目录可用 FXY_DATA_DIR 覆盖，文件可用 FXY_CREDENTIAL_FILE 覆盖）
 """
 
 from __future__ import annotations
@@ -27,6 +27,9 @@ _SALT = b"fxy-bridge-credentials-v1"
 
 
 def _data_dir() -> str:
+    override = os.environ.get("FXY_DATA_DIR")   # 测试/多环境隔离用
+    if override:
+        return override
     if sys.platform == "darwin":
         return os.path.expanduser("~/Library/Application Support/FxyBridge")
     if os.name == "nt":

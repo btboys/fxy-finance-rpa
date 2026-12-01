@@ -3,6 +3,8 @@
 运行：python3 -m unittest tests.test_platform_registry -v
 """
 import json
+import os
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,6 +15,11 @@ from fxy_bridge.core.model import ImportPayload
 from fxy_bridge.platforms import registry
 from fxy_bridge.platforms.base import LoginField, PlatformAdapter, PlatformMeta
 from fxy_bridge.server import app
+
+# 测试隔离：凭据/会话落盘改到临时目录，避免污染用户真实加密存储（FXY_DATA_DIR 决定密钥与默认位置）
+os.environ["FXY_DATA_DIR"] = tempfile.mkdtemp(prefix="fxy-test-")
+os.environ["FXY_CREDENTIAL_FILE"] = os.path.join(os.environ["FXY_DATA_DIR"], "credentials.json")
+os.environ["FXY_SESSION_FILE"] = os.path.join(os.environ["FXY_DATA_DIR"], "fxy-session.json")
 
 PUSHED = []
 
