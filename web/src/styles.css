@@ -300,6 +300,14 @@ select:focus-visible {
   white-space: nowrap;
 }
 
+.corp-pick__static {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--ink);
+}
+
 .corp-pick__hint {
   font-size: 11.5px;
   color: var(--sub);

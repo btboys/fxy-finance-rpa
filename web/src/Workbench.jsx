@@ -193,6 +193,7 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
 
   const changeCorp = async (userId) => {
     if (!userId || String(userId) === String(curCorpUserId)) return;
+    if (!corps.some((c) => String(c.userId) === String(userId))) return;
     setCorpPick(userId);
     setLoad("corp", true);
     try {
@@ -573,24 +574,24 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
                   {supportsCorp ? (
                     <label className="corp-pick">
                       <span>当前企业</span>
-                      <select
-                        className="select select--inline"
-                        value={corpPick ?? curCorpUserId ?? ""}
-                        onChange={(e) => changeCorp(e.target.value)}
-                        disabled={loading.corp || running || !corps.length}
-                        aria-label="切换当前企业"
-                        title={`${sess.corpName}${curCorp ? ` · ${curCorp.corpId}` : ""}`}
-                      >
-                        {corps.length ? (
-                          corps.map((c) => (
+                      {corps.length ? (
+                        <select
+                          className="select select--inline"
+                          value={corpPick ?? curCorpUserId ?? ""}
+                          onChange={(e) => changeCorp(e.target.value)}
+                          disabled={loading.corp || running}
+                          aria-label="切换当前企业"
+                          title={`${sess.corpName}${curCorp ? ` · ${curCorp.corpId}` : ""}`}
+                        >
+                          {corps.map((c) => (
                             <option key={c.userId} value={c.userId}>
                               {c.corpName} · {c.corpId}
                             </option>
-                          ))
-                        ) : (
-                          <option value="">{sess.corpName}</option>
-                        )}
-                      </select>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="corp-pick__static" title={sess.corpName}>{sess.corpName}</span>
+                      )}
                       {loading.corp ? (
                         <span className="corp-pick__hint">切换中…</span>
                       ) : corps.length > 1 ? (
