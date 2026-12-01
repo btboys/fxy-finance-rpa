@@ -34,7 +34,11 @@ def clean_subjects(accounts: list[dict], class_name_by_id: dict[str, str]) -> li
 
 
 def clean_vouchers(rows: list[dict]) -> list[dict]:
-    """凭证行（含 entries 分录）-> 每分录一行的导入凭证字段。"""
+    """凭证行（含 entries 分录）-> 每分录一行的导入凭证字段。
+
+    键名用服务端 VoucherJdyImportVo 的 @Alias 中文口径（hutool 按别名反序列化，
+    英文字段名会全部落空导致「导入凭证数据为空」）。
+    """
     out = []
     for row in rows:
         for entry in row.get("entries") or []:
@@ -44,17 +48,17 @@ def clean_vouchers(rows: list[dict]) -> list[dict]:
             except ValueError:
                 amount = None
             vo = {
-                "voucherNumber": row.get("voucherNo"),
-                "date": row.get("date"),
-                "digest": row.get("explanation"),
-                "subjectTitle": entry.get("accountName"),
-                "makingPeople": row.get("userName"),
-                "auditor": row.get("checkName"),
+                "凭证字号": row.get("voucherNo"),
+                "日期": row.get("date"),
+                "摘要": row.get("explanation"),
+                "科目": entry.get("accountName"),
+                "制单人": row.get("userName"),
+                "审核人": row.get("checkName"),
             }
             if str(entry.get("dc")) == "1":
-                vo["debitAmount"] = amount
+                vo["借方金额"] = amount
             else:
-                vo["creditAmount"] = amount
+                vo["贷方金额"] = amount
             out.append(vo)
     return out
 

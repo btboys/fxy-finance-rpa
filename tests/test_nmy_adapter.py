@@ -50,12 +50,12 @@ class NmyMapperTest(unittest.TestCase):
     def test_凭证清洗每分录一行(self):
         out = clean_vouchers([NMY_VOUCHER_ROW])
         self.assertEqual(len(out), 2)
-        self.assertEqual(out[0]["voucherNumber"], "记-1")
-        self.assertEqual(out[0]["date"], "2025-1-31")
-        self.assertEqual(out[0]["subjectTitle"], "1001 库存现金")
-        self.assertEqual(out[0]["debitAmount"], 100.0)
-        self.assertEqual(out[1]["creditAmount"], 100.0)
-        self.assertEqual(out[0]["makingPeople"], "柯清华")
+        self.assertEqual(out[0]["凭证字号"], "记-1")
+        self.assertEqual(out[0]["日期"], "2025-1-31")
+        self.assertEqual(out[0]["科目"], "1001 库存现金")
+        self.assertEqual(out[0]["借方金额"], 100.0)
+        self.assertEqual(out[1]["贷方金额"], 100.0)
+        self.assertEqual(out[0]["制单人"], "柯清华")
 
     def test_准则映射(self):
         self.assertEqual(map_standard(1), "SMALL_BUSINESS")
@@ -184,8 +184,8 @@ class NmyBridgeTest(unittest.TestCase):
         pushed = PUSHED[-1]
         self.assertEqual(pushed["accountStandard"], "SMALL_BUSINESS")  # 账套实际准则覆盖默认
         self.assertEqual(pushed["subjects"][0]["type"], "流动资产")
-        self.assertEqual(pushed["vouchers"][0]["voucherNumber"], "记-1")
-        self.assertEqual(pushed["vouchers"][0]["debitAmount"], 100.0)
+        self.assertEqual(pushed["vouchers"][0]["凭证字号"], "记-1")
+        self.assertEqual(pushed["vouchers"][0]["借方金额"], 100.0)
 
         # 未登录平台时导入拒绝
         s.post(self.base + "/api/platforms/nmy/logout")

@@ -95,7 +95,11 @@ def _date(text: str) -> str:
 
 
 def clean_vouchers(rows: list[dict]) -> list[dict]:
-    """柠檬云凭证行（含 voucherLines 分录）-> 每分录一行的导入凭证字段。"""
+    """柠檬云凭证行（含 voucherLines 分录）-> 每分录一行的导入凭证字段。
+
+    键名用服务端 VoucherJdyImportVo 的 @Alias 中文口径（hutool 按别名反序列化，
+    英文字段名会全部落空导致「导入凭证数据为空」）。
+    """
     out = []
     for row in rows:
         word = f"{row.get('vgName') or '记'}-{row.get('vnum')}"
@@ -104,17 +108,17 @@ def clean_vouchers(rows: list[dict]) -> list[dict]:
             debit = line.get("debit") or 0
             credit = line.get("credit") or 0
             vo = {
-                "voucherNumber": word,
-                "date": date,
-                "digest": line.get("description") or "",
-                "subjectTitle": line.get("asubName") or "",
-                "makingPeople": row.get("preparedBy") or "",
-                "auditor": row.get("approvedBy") or "",
+                "凭证字号": word,
+                "日期": date,
+                "摘要": line.get("description") or "",
+                "科目": line.get("asubName") or "",
+                "制单人": row.get("preparedBy") or "",
+                "审核人": row.get("approvedBy") or "",
             }
             if debit:
-                vo["debitAmount"] = debit
+                vo["借方金额"] = debit
             else:
-                vo["creditAmount"] = credit
+                vo["贷方金额"] = credit
             out.append(vo)
     return out
 

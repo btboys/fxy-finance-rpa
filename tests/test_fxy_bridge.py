@@ -186,8 +186,8 @@ class FxyBridgeTest(unittest.TestCase):
         self.assertEqual(pushed["accountStandard"], "SMALL_BUSINESS")
         self.assertEqual(pushed["subjects"][0]["code"], "1001")
         self.assertEqual(pushed["subjects"][0]["cash"], "是")
-        self.assertEqual(pushed["vouchers"][0]["debitAmount"], 100.0)
-        self.assertEqual(pushed["vouchers"][1]["creditAmount"], 100.0)
+        self.assertEqual(pushed["vouchers"][0]["借方金额"], 100.0)
+        self.assertEqual(pushed["vouchers"][1]["贷方金额"], 100.0)
 
         # 5. 解除授权后导入拒绝
         s.post(base + "/api/fxy/logout")

@@ -53,11 +53,11 @@ class ImportMapperTest(unittest.TestCase):
     def test_凭证清洗每分录一行(self):
         out = clean_vouchers([VOUCHER_ROW])
         self.assertEqual(len(out), 2)
-        self.assertEqual(out[0]["voucherNumber"], "记-1")
-        self.assertEqual(out[0]["subjectTitle"], "1122_0019 应收账款_甲")
-        self.assertEqual(out[0]["debitAmount"], 210218.52)
-        self.assertNotIn("creditAmount", out[0])
-        self.assertEqual(out[1]["creditAmount"], 210218.52)
+        self.assertEqual(out[0]["凭证字号"], "记-1")
+        self.assertEqual(out[0]["科目"], "1122_0019 应收账款_甲")
+        self.assertEqual(out[0]["借方金额"], 210218.52)
+        self.assertNotIn("贷方金额", out[0])
+        self.assertEqual(out[1]["贷方金额"], 210218.52)
 
 
 if __name__ == "__main__":

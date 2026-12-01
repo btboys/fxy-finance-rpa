@@ -164,9 +164,9 @@ class NmyClient:
             timeout=self.timeout,
             verify=self.verify_tls,
         )
-        if resp.status_code == 401 and _retry_auth and self.refresh():
+        if resp.status_code in (401, 410) and _retry_auth and self.refresh():
             return self.api(method, path, params=params, data=data, with_appasid=with_appasid, _retry_auth=False)
-        if resp.status_code in (401, 403):
+        if resp.status_code in (401, 403, 410):
             raise SessionError(f"柠檬云会话无效 ({resp.status_code})，请重新登录并进入账套")
         if resp.status_code >= 400:
             raise BridgeError(f"柠檬云接口错误 ({resp.status_code}): {resp.text[:200]}", str(resp.status_code))
