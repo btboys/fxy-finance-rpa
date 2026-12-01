@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>纷析云旧账导入 · A 版 理性工具</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;width:100%;overflow:hidden}
+  body{
+    font-family:'Inter','Noto Sans SC',-apple-system,BlinkMacSystemFont,'PingFang SC','Segoe UI',sans-serif;
+    background:#FFFFFF;color:#0A2540;
+    -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
+  }
+  #root{height:100%}
+  button{font:inherit;color:inherit;border:none;background:none;cursor:pointer}
+  input,select{font:inherit;color:inherit}
+  ::selection{background:rgba(10,108,255,.16)}
+
+  /* ---- buttons ---- */
+  .v2a-ghost{
+    display:inline-flex;align-items:center;justify-content:center;gap:5px;
+    height:26px;padding:0 10px;border:1px solid #E3E8EE;border-radius:6px;background:#fff;
+    color:#0A2540;font-size:12.5px;font-weight:500;white-space:nowrap;
+    transition:background .15s,border-color .15s;
+  }
+  .v2a-ghost:hover{border-color:#C9D3E0;background:#FAFBFD}
+  .v2a-ghost:active{background:#F2F5FA}
+  .v2a-ghost:disabled{opacity:.55;cursor:not-allowed}
+  .v2a-ghost--lg{height:30px;padding:0 12px;font-size:13px}
+
+  .v2a-primary{
+    display:inline-flex;align-items:center;justify-content:center;gap:7px;
+    height:34px;padding:0 16px;border-radius:8px;background:#0A6CFF;color:#fff;
+    font-size:13.5px;font-weight:600;letter-spacing:.1px;white-space:nowrap;
+    box-shadow:0 1px 2px rgba(10,108,255,.24);
+    transition:background .15s,box-shadow .15s;
+  }
+  .v2a-primary:hover:not(:disabled){background:#0B60E0;box-shadow:0 2px 6px rgba(10,108,255,.24)}
+  .v2a-primary:disabled{background:#EDF1F7;color:#9AA5B4;box-shadow:none;cursor:not-allowed}
+
+  .v2a-link{color:#0A6CFF;font-size:12.5px;font-weight:500;background:none;border:none;padding:0}
+  .v2a-link:hover{text-decoration:underline}
+
+  /* ---- form controls ---- */
+  .v2a-input{
+    height:30px;width:100%;min-width:0;border:1px solid #E3E8EE;border-radius:6px;
+    padding:0 8px;font-size:13px;color:#0A2540;background:#fff;
+    transition:border-color .15s,box-shadow .15s;
+  }
+  .v2a-input::placeholder{color:#9AA5B4}
+  .v2a-input:hover:not(:read-only):not(:disabled){border-color:#C9D3E0}
+  .v2a-input:focus{outline:none;border-color:#0A6CFF;box-shadow:0 0 0 3px rgba(10,108,255,.12)}
+  .v2a-input:read-only{background:#F2F5FA;border-color:#E3E8EE;cursor:default}
+  .v2a-input.v2a-invalid{border-color:#E5484D;box-shadow:0 0 0 3px rgba(229,72,77,.10)}
+
+  .v2a-select{
+    height:30px;width:100%;min-width:0;border:1px solid #E3E8EE;border-radius:6px;
+    padding:0 24px 0 8px;font-size:13px;color:#0A2540;background:#fff;
+    text-overflow:ellipsis;white-space:nowrap;overflow:hidden;
+    -webkit-appearance:none;appearance:none;cursor:pointer;
+    transition:border-color .15s,box-shadow .15s,background-color .15s;
+  }
+  .v2a-select:hover{border-color:#C9D3E0}
+  .v2a-select:focus{outline:none;border-color:#0A6CFF;box-shadow:0 0 0 3px rgba(10,108,255,.12)}
+  .v2a-select:disabled{background:#F7F9FC;color:#9AA5B4;cursor:not-allowed}
+
+  .v2a-search{
+    display:flex;align-items:center;gap:7px;height:32px;width:210px;flex:0 0 auto;
+    border:1px solid #E3E8EE;border-radius:8px;padding:0 9px;background:#fff;
+    transition:border-color .15s,box-shadow .15s;
+  }
+  .v2a-search:focus-within{border-color:#0A6CFF;box-shadow:0 0 0 3px rgba(10,108,255,.12)}
+  .v2a-search input{border:none;outline:none;background:transparent;font-size:13px;width:100%;min-width:0}
+  .v2a-search input::placeholder{color:#9AA5B4}
+
+  .v2a-cb{width:15px;height:15px;accent-color:#0A6CFF;cursor:pointer;flex:0 0 auto;margin:0}
+  .v2a-cb:disabled{cursor:not-allowed;opacity:.45}
+
+  .v2a-switch{
+    position:relative;width:34px;height:20px;border-radius:999px;background:#D8DFE9;
+    border:none;flex:0 0 auto;padding:0;transition:background .18s;
+  }
+  .v2a-switch[aria-checked="true"]{background:#0A6CFF}
+  .v2a-switch i{
+    position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;
+    background:#fff;box-shadow:0 1px 2px rgba(10,37,64,.20);transition:transform .18s;
+  }
+  .v2a-switch[aria-checked="true"] i{transform:translateX(14px)}
+  .v2a-switch:focus-visible{outline:2px solid rgba(10,108,255,.4);outline-offset:2px}
+
+  /* ---- table ---- */
+  .v2a-tablewrap{height:100%;overflow:auto;scrollbar-width:thin}
+  .v2a-tablewrap::-webkit-scrollbar{width:8px;height:8px}
+  .v2a-tablewrap::-webkit-scrollbar-thumb{background:#D7DEE8;border-radius:4px}
+  .v2a-tablewrap::-webkit-scrollbar-track{background:transparent}
+
+  .v2a-table{width:100%;border-collapse:collapse;table-layout:fixed}
+  .v2a-table th{
+    height:44px;padding:0 12px;background:#F7F9FC;border-bottom:1px solid #E3E8EE;
+    font-size:12px;font-weight:500;color:#697386;text-align:left;letter-spacing:.2px;
+    position:sticky;top:0;z-index:2;
+  }
+  .v2a-table td{
+    height:50px;padding:0 12px;border-bottom:1px solid #E3E8EE;
+    font-size:13.5px;color:#0A2540;vertical-align:middle;
+  }
+  .v2a-table tbody tr:last-child td{border-bottom:none}
+  .v2a-row:hover td{background:#FAFBFD}
+  .v2a-row--sel td{background:#F5F9FF}
+  .v2a-row--sel:hover td{background:#F0F6FF}
+  .v2a-row--busy td{background:#F7FAFF}
+
+  .v2a-dot{width:6px;height:6px;border-radius:50%;display:inline-block;flex:0 0 auto}
+  .v2a-dot--pulse{animation:v2aPulse 1s ease-in-out infinite}
+  @keyframes v2aPulse{0%,100%{opacity:1}50%{opacity:.3}}
+
+  .v2a-minitag{
+    display:inline-flex;align-items:center;gap:4px;height:14px;padding:0 5px;border-radius:4px;
+    background:#F0F3F8;color:#697386;font-size:12px;font-weight:500;line-height:1;
+    white-space:nowrap;border:none;cursor:default;
+  }
+  .v2a-minitag--click{cursor:pointer}
+  .v2a-minitag--click:hover{background:#E6EBF3;color:#0A2540}
+
+  .v2a-progress{width:132px;height:4px;border-radius:999px;background:#E3E8EE;overflow:hidden;flex:0 0 auto}
+  .v2a-progress i{display:block;height:100%;background:#0A6CFF;border-radius:999px;transition:width .28s ease}
+
+  .v2a-toast{animation:v2aToastIn .18s ease-out}
+  @keyframes v2aToastIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+  .v2a-spin{animation:v2aSpin .8s linear infinite}
+  @keyframes v2aSpin{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+/* ============ tokens ============ */
+const IK = '#0A2540';
+const SUB = '#697386';
+const LINE = '#E3E8EE';
+const PANEL = '#F7F9FC';
+const BLUE = '#0A6CFF';
+const GREEN = '#067647';
+const GREEN_BG = '#ECFDF3';
+const RED = '#B42318';
+const RED_BG = '#FEF3F2';
+const SOFT = '#F0F3F8';
+const BLUE_BG = '#EAF2FF';
+const SHADOW = '0 1px 2px rgba(10,37,64,.06)';
+const CONTENT_W = 1104;
+
+const SUBJECT_OPTIONS = [
+  '小企业会计准则',
+  '企业会计准则',
+  '企业会计准则(2019未执行新准则)',
+  '企业会计准则(2019已执行新准则)',
+  '民间非营利组织会计制度',
+  '农民专业合作社财务会计制度',
+  '工会会计制度'
+];
+const PLATFORMS = ['柠檬云', '金蝶精斗云'];
+const PLATFORM_ACCOUNT = { '金蝶精斗云': '陈凌峰', '柠檬云': '刘璐' };
+const TAX_TYPES = ['小规模纳税人', '一般纳税人'];
+
+/* 真实账套数据（8 条，不得编造） */
+const RAW_ROWS = [
+  { id: '79434914931206', name: '山东问云机械有限公司（新）', period: '202412', imported: true,  auto: '企业会计准则' },
+  { id: '791218917942672', name: '杨惠迁移专业版',             period: '202204', imported: true,  auto: '小企业会计准则' },
+  { id: '79416915946900', name: '福州立远方供应链管理有限公司', period: '202007', imported: true,  auto: '企业会计准则(2019已执行新准则)' },
+  { id: '791021915931486', name: '福清市餐饮烹饪行业协会',      period: '202208', imported: false, auto: '民间非营利组织会计制度' },
+  { id: '79605914947125', name: '福建书墨林教育咨询有限公司',   period: '202101', imported: false, auto: '小企业会计准则' },
+  { id: '79416915946985', name: '福州四道菜餐饮管理有限公司',   period: '201601', imported: false, auto: '小企业会计准则' },
+  { id: '7984091298651',  name: '26',                          period: '202601', imported: false, auto: null },
+  { id: '79138091198843', name: '25',                          period: '202501', imported: false, auto: null }
+];
+
+function makeRows() {
+  return RAW_ROWS.map(function (r) {
+    return {
+      id: r.id,
+      name: r.name,
+      period: r.period,
+      imported: r.imported,
+      auto: r.auto,
+      manual: null,
+      unitName: r.name,
+      status: '等待',
+      checked: false
+    };
+  });
+}
+
+/* ============ styles ============ */
+const v2aStyles = {
+  app: { display: 'flex', flexDirection: 'column', height: '100vh', width: '100%', overflow: 'hidden', background: '#fff', color: IK },
+  band: { flexShrink: 0, borderBottom: '1px solid ' + LINE, background: '#fff' },
+  inner: { width: '100%', maxWidth: CONTENT_W, margin: '0 auto', padding: '0 24px', display: 'flex', alignItems: 'center' },
+  topbar: { height: 56 },
+  brandMark: {
+    width: 22, height: 22, borderRadius: 6, background: BLUE, flexShrink: 0,
+    display: 'flex', alignItems: 'center', justifyContent: 'center'
+  },
+  brandName: { fontSize: 15, fontWeight: 600, letterSpacing: '-.1px', color: IK, whiteSpace: 'nowrap' },
+  brandSub: { fontSize: 13, color: SUB, whiteSpace: 'nowrap' },
+  chip: {
+    display: 'inline-flex', alignItems: 'center', gap: 6, height: 26, padding: '0 10px',
+    borderRadius: 6, border: '1px solid ' + LINE, background: PANEL, fontSize: 12.5, color: SUB, whiteSpace: 'nowrap'
+  },
+  chipValue: { fontSize: 12.5, fontWeight: 600, color: IK },
+
+  steps: { height: 48 },
+  stepRow: { display: 'flex', alignItems: 'center', width: '100%' },
+  stepItem: { display: 'inline-flex', alignItems: 'baseline', gap: 10, flexShrink: 0 },
+  stepNo: {
+    fontSize: 13, fontWeight: 500, color: SUB, letterSpacing: '.08em',
+    fontVariantNumeric: 'tabular-nums'
+  },
+  stepLabel: { fontSize: 14, fontWeight: 500, whiteSpace: 'nowrap', lineHeight: 1.3 },
+  stepTick: { fontSize: 12, color: SUB, lineHeight: 1 },
+  stepRule: { flex: 1, height: 1, background: LINE, margin: '0 22px', minWidth: 24 },
+
+  config: { flexShrink: 0, padding: '12px 0' },
+  panel: {
+    background: PANEL, border: '1px solid ' + LINE, borderRadius: 12, padding: '14px 16px',
+    height: 148, display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0
+  },
+  panelHead: { display: 'flex', alignItems: 'center', gap: 8, height: 26, flexShrink: 0 },
+  panelTitle: { fontSize: 13, fontWeight: 600, color: IK, whiteSpace: 'nowrap' },
+  meta: { display: 'flex', alignItems: 'center', gap: 8, height: 26, flexShrink: 0, justifyContent: 'space-between' },
+  metaText: { fontSize: 12.5, color: SUB, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  metaStrong: { color: IK, fontWeight: 600 },
+  fieldRow: { display: 'flex', gap: 8, flex: 1, minHeight: 0, alignItems: 'flex-end' },
+  remember: { display: 'flex', alignItems: 'center', gap: 5, fontSize: 12.5, color: SUB, whiteSpace: 'nowrap', cursor: 'pointer' },
+
+  toolbar: { height: 52, flexShrink: 0 },
+  toolbarRow: { display: 'flex', alignItems: 'center', gap: 14, width: '100%' },
+  statText: { fontSize: 12.5, color: SUB, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
+  statNum: { color: IK, fontWeight: 600 },
+
+  tableArea: { flex: 1, minHeight: 0, display: 'flex', paddingBottom: 12 },
+  tableInner: { width: '100%', maxWidth: CONTENT_W, margin: '0 auto', padding: '0 24px', display: 'flex', minHeight: 0 },
+  card: {
+    flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
+    background: '#fff', border: '1px solid ' + LINE, borderRadius: 12, overflow: 'hidden', boxShadow: SHADOW
+  },
+  nameCell: { display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 },
+  nameLine: { display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 },
+  nameText: { fontSize: 14, fontWeight: 500, color: IK, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  idLine: { fontSize: 12, color: SUB, fontVariantNumeric: 'tabular-nums', letterSpacing: '.1px' },
+  period: { fontSize: 14, fontVariantNumeric: 'tabular-nums', color: IK },
+
+  footer: { height: 60, flexShrink: 0, borderTop: '1px solid ' + LINE, background: '#fff' },
+  footerInner: { display: 'flex', alignItems: 'center', width: '100%' },
+  progressText: { fontSize: 12.5, color: SUB, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' },
+
+  toast: {
+    position: 'fixed', right: 24, bottom: 76, zIndex: 60,
+    display: 'flex', alignItems: 'center', gap: 9, padding: '11px 15px',
+    background: '#fff', border: '1px solid ' + LINE, borderRadius: 10,
+    boxShadow: '0 4px 14px rgba(10,37,64,.10)', fontSize: 13, color: IK
+  }
+};
+
+/* ============ icons ============ */
+function IconSearch() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+      <circle cx="6.2" cy="6.2" r="4.2" stroke="#697386" strokeWidth="1.5" />
+      <path d="M9.4 9.4 12 12" stroke="#697386" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+function IconCheck(props) {
+  return (
+    <svg width={props.size || 10} height={props.size || 10} viewBox="0 0 10 10" fill="none" aria-hidden="true">
+      <path d="M1.6 5.2 3.9 7.5 8.4 2.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+function IconChevron() {
+  return (
+    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"
+      style={{ position: 'absolute', right: 8, top: '50%', marginTop: -5, pointerEvents: 'none' }}>
+      <path d="M2.4 3.9 5 6.5 7.6 3.9" stroke="#697386" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+function IconReload(props) {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true" className={props.spin ? 'v2a-spin' : ''}>
+      <path d="M10 6a4 4 0 1 1-1.3-2.95" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M10.2 1.6v2.2H8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+function IconPlay() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <path d="M3.2 2.2 9.4 6 3.2 9.8V2.2Z" fill="currentColor" />
+    </svg>
+  );
+}
+function IconArrowUp() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+      <path d="M6 9.6V2.9" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" />
+      <path d="M2.9 5.9 6 2.8l3.1 3.1" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/* ============ small parts ============ */
+const TAG_TONES = {
+  green: { bg: GREEN_BG, fg: GREEN },
+  gray: { bg: SOFT, fg: '#5A6472' },
+  blue: { bg: BLUE_BG, fg: '#0757D9' },
+  red: { bg: RED_BG, fg: RED }
+};
+function Tag(props) {
+  const t = TAG_TONES[props.tone || 'gray'];
+  return (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center', gap: 4, height: 20, padding: '0 7px',
+      borderRadius: 5, background: t.bg, color: t.fg, fontSize: 12, fontWeight: 500,
+      lineHeight: 1, whiteSpace: 'nowrap', flexShrink: 0
+    }}>
+      {props.children}
+    </span>
+  );
+}
+
+function StatusTag(props) {
+  const s = props.status;
+  if (s === '导入中…') {
+    return <Tag tone="blue"><i className="v2a-dot v2a-dot--pulse" style={{ background: BLUE }} />导入中…</Tag>;
+  }
+  if (s === '成功') {
+    return <Tag tone="green"><IconCheck size={10} />成功</Tag>;
+  }
+  if (s === '失败') {
+    return <Tag tone="red"><i className="v2a-dot" style={{ background: RED }} />失败</Tag>;
+  }
+  return <Tag tone="gray"><i className="v2a-dot" style={{ background: '#98A2B3' }} />等待</Tag>;
+}
+
+function Field(props) {
+  return (
+    <label style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: props.flex || 1 }}>
+      <span style={{ fontSize: 12, color: SUB, fontWeight: 500, lineHeight: '14px', whiteSpace: 'nowrap' }}>{props.label}</span>
+      {props.children}
+    </label>
+  );
+}
+
+function Select(props) {
+  return (
+    <div style={{ position: 'relative', width: '100%', minWidth: 0 }}>
+      <select className="v2a-select" style={props.style} value={props.value} onChange={props.onChange}
+        title={props.title || props.value} aria-label={props.ariaLabel}>
+        {props.options.map(function (o) {
+          return <option key={o} value={o}>{o}</option>;
+        })}
+      </select>
+      <IconChevron />
+    </div>
+  );
+}
+
+function HeaderCheckbox(props) {
+  const ref = useRef(null);
+  useEffect(function () {
+    if (ref.current) ref.current.indeterminate = !!props.indeterminate;
+  }, [props.indeterminate, props.checked]);
+  return (
+    <input ref={ref} type="checkbox" className="v2a-cb" checked={props.checked}
+      disabled={props.disabled} onChange={props.onChange} aria-label="全选当前筛选结果" />
+  );
+}
+
+/* ============ app ============ */
+function App() {
+  const [platform, setPlatform] = useState('金蝶精斗云');
+  const [fx, setFx] = useState({ authorized: true, server: 'http://localhost:9012', account: '夏悸', password: 'fx-2024-pass', remember: true });
+  const [logins, setLogins] = useState({
+    '金蝶精斗云': { logged: true, account: '陈凌峰', password: 'jd-2024-pass' },
+    '柠檬云': { logged: true, account: '刘璐', password: 'nm-2024-pass' }
+  });
+  const [srcRemember, setSrcRemember] = useState(true);
+  const [rows, setRows] = useState(makeRows);
+  const [query, setQuery] = useState('');
+  const [onlyUnimported, setOnlyUnimported] = useState(false);
+  const [defaultSubject, setDefaultSubject] = useState('小企业会计准则');
+  const [taxType, setTaxType] = useState('小规模纳税人');
+  const [running, setRunning] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const [progress, setProgress] = useState({ current: 0, total: 0, success: 0, fail: 0 });
+  const [toast, setToast] = useState(null);
+  const [authError, setAuthError] = useState(false);
+  const [loginError, setLoginError] = useState(false);
+  const importedSession = useRef({});
+
+  const login = logins[platform];
+
+  /* ---- toast auto dismiss ---- */
+  useEffect(function () {
+    if (!toast) return;
+    const t = setTimeout(function () { setToast(null); }, 5200);
+    return function () { clearTimeout(t); };
+  }, [toast]);
+
+  /* ---- 行状态工具 ---- */
+  const isSuccess = function (r) { return r.status === '成功'; };
+  const isBusy = function (r) { return r.status === '导入中…'; };
+
+  function patchRow(id, patch) {
+    setRows(function (prev) {
+      return prev.map(function (r) { return r.id === id ? Object.assign({}, r, patch) : r; });
+    });
+  }
+
+  function effectiveSubject(r) {
+    return r.manual || r.auto || defaultSubject;
+  }
+
+  /* ---- 过滤 / 统计 ---- */
+  const q = query.trim().toLowerCase();
+  const visibleRows = rows.filter(function (r) {
+    const hitQuery = !q || r.name.toLowerCase().indexOf(q) >= 0 || r.id.indexOf(q) >= 0;
+    const hitImported = !onlyUnimported || !r.imported;
+    return hitQuery && hitImported;
+  });
+  const importedCount = rows.filter(function (r) { return r.imported; }).length;
+  const selectable = visibleRows.filter(function (r) { return !isSuccess(r); });
+  const allChecked = selectable.length > 0 && selectable.every(function (r) { return r.checked; });
+  const someChecked = selectable.some(function (r) { return r.checked; });
+
+  const selectedRows = rows.filter(function (r) { return r.checked && !isSuccess(r); });
+  const selectedCount = selectedRows.length;
+  const canImport = selectedCount > 0 && !running;
+
+  /* ---- 步骤状态 ---- */
+  const step1Done = fx.authorized;
+  const step2Done = fx.authorized && login.logged;
+  const currentStep = !step1Done ? 0 : (!step2Done ? 1 : 2);
+
+  /* ---- 交互 ---- */
+  function switchPlatform(p) {
+    if (p === platform) return;
+    setPlatform(p);
+    setLoginError(false);
+  }
+
+  function toggleAll() {
+    const next = !allChecked;
+    const ids = {};
+    selectable.forEach(function (r) { ids[r.id] = true; });
+    setRows(function (prev) {
+      return prev.map(function (r) { return ids[r.id] ? Object.assign({}, r, { checked: next }) : r; });
+    });
+  }
+
+  function toggleRow(id) {
+    setRows(function (prev) {
+      return prev.map(function (r) { return r.id === id ? Object.assign({}, r, { checked: !r.checked }) : r; });
+    });
+  }
+
+  function changeSubject(id, value) {
+    patchRow(id, { manual: value });
+  }
+  function resetSubject(id) {
+    patchRow(id, { manual: null });
+  }
+  function changeUnitName(id, value) {
+    patchRow(id, { unitName: value });
+  }
+
+  function authorizeFx() {
+    if (!fx.server.trim() || !fx.account.trim() || !fx.password.trim()) {
+      setAuthError(true);
+      return;
+    }
+    setAuthError(false);
+    setFx(Object.assign({}, fx, { authorized: true }));
+    setToast({ text: '纷析云账号已授权：' + fx.account + ' @ ' + fx.server });
+  }
+
+  function startLogin() {
+    if (!login.account.trim() || !login.password.trim()) {
+      setLoginError(true);
+      return;
+    }
+    setLoginError(false);
+    setLogins(function (prev) {
+      const next = Object.assign({}, prev);
+      next[platform] = Object.assign({}, prev[platform], { logged: true });
+      return next;
+    });
+    setToast({ text: platform + ' 账号已登录：' + login.account });
+  }
+
+  function patchLogin(patch) {
+    setLogins(function (prev) {
+      const next = Object.assign({}, prev);
+      next[platform] = Object.assign({}, prev[platform], patch);
+      return next;
+    });
+  }
+
+  function sleep(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+
+  async function startImport() {
+    if (running) return;
+    const targets = rows.filter(function (r) { return r.checked && !isSuccess(r) && !isBusy(r); });
+    if (!targets.length) return;
+    setRunning(true);
+    setToast(null);
+    setProgress({ current: 0, total: targets.length, success: 0, fail: 0 });
+    let success = 0;
+    let fail = 0;
+    for (let i = 0; i < targets.length; i++) {
+      const row = targets[i];
+      patchRow(row.id, { status: '导入中…' });
+      await sleep(300);
+      if (!row.unitName.trim()) {
+        patchRow(row.id, { status: '失败' });
+        fail += 1;
+      } else {
+        patchRow(row.id, { status: '成功', checked: false });
+        importedSession.current[row.id] = true;
+        success += 1;
+      }
+      setProgress({ current: i + 1, total: targets.length, success: success, fail: fail });
+    }
+    setRunning(false);
+    setToast({ text: '批量导入完成：成功 ' + success + ' · 失败 ' + fail });
+  }
+
+  async function reload() {
+    if (reloading || running) return;
+    setReloading(true);
+    await sleep(600);
+    const pending = importedSession.current;
+    importedSession.current = {};
+    setRows(RAW_ROWS.map(function (r) {
+      return {
+        id: r.id, name: r.name, period: r.period,
+        imported: r.imported || !!pending[r.id],
+        auto: r.auto, manual: null, unitName: r.name, status: '等待', checked: false
+      };
+    }));
+    setProgress({ current: 0, total: 0, success: 0, fail: 0 });
+    setReloading(false);
+    setToast({ text: '账套列表已重新加载：共 ' + RAW_ACCOUNTS_COUNT + ' 个账套' });
+  }
+  const RAW_ACCOUNTS_COUNT = RAW_ROWS.length;
+
+  /* ============ 顶部 ============ */
+  const topbar = (
+    <div style={Object.assign({}, v2aStyles.band, { height: 56, display: 'flex' })}>
+      <div style={v2aStyles.inner}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+          <span style={v2aStyles.brandMark}><IconArrowUp /></span>
+          <span style={v2aStyles.brandName}>纷析云旧账导入</span>
+          <span style={{ width: 1, height: 14, background: LINE, flexShrink: 0 }} />
+          <span style={v2aStyles.brandSub}>从主流财务软件迁移旧账数据</span>
+        </div>
+        <div style={v2aStyles.chip}>
+          <span>当前来源</span>
+          <span style={v2aStyles.chipValue}>{platform}</span>
+        </div>
+      </div>
+    </div>
+  );
+
+  /* ============ 步骤条 ============ */
+  const STEPS = ['授权纷析云账号', '登录并加载账套', '比对并导入'];
+  const stepsBar = (
+    <div style={Object.assign({}, v2aStyles.band, { height: 48, display: 'flex' })}>
+      <div style={Object.assign({}, v2aStyles.inner, v2aStyles.stepRow)}>
+        {STEPS.map(function (label, i) {
+          const done = i < currentStep;
+          const current = i === currentStep;
+          return (
+            <React.Fragment key={label}>
+              {i > 0 ? <span style={v2aStyles.stepRule} aria-hidden="true" /> : null}
+              <div style={v2aStyles.stepItem}>
+                <span style={Object.assign({}, v2aStyles.stepNo,
+                  current ? { color: BLUE } : (done ? { color: IK } : {}))}>
+                  {String(i + 1).padStart(2, '0')}
+                </span>
+                <span style={Object.assign({}, v2aStyles.stepLabel, {
+                  color: current ? BLUE : (done ? IK : SUB),
+                  fontWeight: current ? 600 : 500
+                })}>{label}</span>
+                {done ? <span style={v2aStyles.stepTick} aria-hidden="true">✓</span> : null}
+              </div>
+            </React.Fragment>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  /* ============ 两个配置卡片 ============ */
+  const configArea = (
+    <div style={v2aStyles.config}>
+      <div style={Object.assign({}, v2aStyles.inner, { alignItems: 'stretch', gap: 12 })}>
+
+        {/* 纷析云授权 */}
+        <div style={Object.assign({}, v2aStyles.panel, { flex: 1 })}>
+          <div style={v2aStyles.panelHead}>
+            <span style={v2aStyles.panelTitle}>纷析云授权</span>
+            {fx.authorized
+              ? <Tag tone="green"><IconCheck size={9} />已授权</Tag>
+              : <Tag tone="gray">待授权</Tag>}
+          </div>
+          <div style={v2aStyles.meta}>
+            <span style={v2aStyles.metaText}>
+              {fx.authorized
+                ? <span><span style={v2aStyles.metaStrong}>{fx.account}</span> @ {fx.server}</span>
+                : '填写服务器地址与账号后完成授权'}
+            </span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+              <label style={v2aStyles.remember}>
+                <input type="checkbox" className="v2a-cb" checked={fx.remember}
+                  onChange={function (e) { setFx(Object.assign({}, fx, { remember: e.target.checked })); }} />
+                记住账号密码
+              </label>
+              <button className="v2a-ghost"
+                onClick={function () {
+                  if (fx.authorized) {
+                    setFx(Object.assign({}, fx, { authorized: false }));
+                  } else {
+                    authorizeFx();
+                  }
+                }}>
+                {fx.authorized ? '重新授权' : '授权并连接'}
+              </button>
+            </span>
+          </div>
+          <div style={v2aStyles.fieldRow}>
+            <Field label="服务器地址" flex={1.6}>
+              <input className={'v2a-input' + (authError && !fx.server.trim() ? ' v2a-invalid' : '')}
+                style={{ height: 32 }} value={fx.server} readOnly={fx.authorized}
+                onChange={function (e) { setFx(Object.assign({}, fx, { server: e.target.value })); }} />
+            </Field>
+            <Field label="账号" flex={1}>
+              <input className={'v2a-input' + (authError && !fx.account.trim() ? ' v2a-invalid' : '')}
+                style={{ height: 32 }} value={fx.account} readOnly={fx.authorized}
+                onChange={function (e) { setFx(Object.assign({}, fx, { account: e.target.value })); }} />
+            </Field>
+            <Field label="密码" flex={1}>
+              <input type="password" className={'v2a-input' + (authError && !fx.password.trim() ? ' v2a-invalid' : '')}
+                style={{ height: 32 }} value={fx.password} readOnly={fx.authorized}
+                onChange={function (e) { setFx(Object.assign({}, fx, { password: e.target.value })); }} />
+            </Field>
+          </div>
+        </div>
+
+        {/* 来源平台登录 */}
+        <div style={Object.assign({}, v2aStyles.panel, { flex: 1 })}>
+          <div style={v2aStyles.panelHead}>
+            <span style={v2aStyles.panelTitle}>来源平台登录 · {platform}</span>
+            <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 2, padding: 2, borderRadius: 7, background: '#E9EDF3' }}>
+              {PLATFORMS.map(function (p) {
+                const active = p === platform;
+                return (
+                  <button key={p} onClick={function () { switchPlatform(p); }}
+                    style={{
+                      height: 22, padding: '0 9px', borderRadius: 5, border: 'none',
+                      background: active ? '#fff' : 'transparent',
+                      color: active ? IK : SUB,
+                      fontSize: 12, fontWeight: active ? 600 : 500,
+                      boxShadow: active ? '0 1px 2px rgba(10,37,64,.08)' : 'none',
+                      transition: 'background .15s,color .15s'
+                    }}>{p}</button>
+                );
+              })}
+            </span>
+          </div>
+          <div style={v2aStyles.meta}>
+            <span style={v2aStyles.metaText}>
+              {login.logged
+                ? <span>已登录 · 当前企业 <span style={v2aStyles.metaStrong}>{login.account}</span></span>
+                : '登录 ' + platform + ' 账号后加载账套'}
+            </span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
+              <label style={v2aStyles.remember}>
+                <input type="checkbox" className="v2a-cb" checked={srcRemember}
+                  onChange={function (e) { setSrcRemember(e.target.checked); }} />
+                记住账号密码
+              </label>
+              <button className="v2a-ghost"
+                onClick={function () {
+                  if (login.logged) {
+                    patchLogin({ logged: false });
+                  } else {
+                    startLogin();
+                  }
+                }}>
+                {login.logged ? '切换账号' : '登录并加载'}
+              </button>
+            </span>
+          </div>
+          <div style={v2aStyles.fieldRow}>
+            <Field label="账号" flex={1}>
+              <input className={'v2a-input' + (loginError && !login.account.trim() ? ' v2a-invalid' : '')}
+                style={{ height: 32 }} value={login.account} readOnly={login.logged}
+                onChange={function (e) { patchLogin({ account: e.target.value }); }} />
+            </Field>
+            <Field label="密码" flex={1}>
+              <input type="password" className={'v2a-input' + (loginError && !login.password.trim() ? ' v2a-invalid' : '')}
+                style={{ height: 32 }} value={login.password} readOnly={login.logged}
+                onChange={function (e) { patchLogin({ password: e.target.value }); }} />
+            </Field>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  /* ============ 账套工具栏 ============ */
+  const toolbar = (
+    <div style={v2aStyles.toolbar}>
+      <div style={Object.assign({}, v2aStyles.inner, v2aStyles.toolbarRow)}>
+        <div className="v2a-search">
+          <IconSearch />
+          <input placeholder="检索账套名称或 ID" value={query}
+            onChange={function (e) { setQuery(e.target.value); }} aria-label="检索账套名称或 ID" />
+          {query ? (
+            <button onClick={function () { setQuery(''); }} aria-label="清除检索"
+              style={{ color: '#9AA5B4', fontSize: 13, lineHeight: 1, padding: '0 2px' }}>✕</button>
+          ) : null}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          <button className="v2a-switch" role="switch" aria-checked={onlyUnimported ? 'true' : 'false'}
+            aria-label="仅看未导入"
+            onClick={function () { setOnlyUnimported(!onlyUnimported); }}>
+            <i />
+          </button>
+          <span style={{ fontSize: 12.5, color: IK, whiteSpace: 'nowrap' }}>仅看未导入</span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <span style={{ fontSize: 12.5, color: SUB, whiteSpace: 'nowrap' }}>默认准则</span>
+          <Select value={defaultSubject} options={SUBJECT_OPTIONS}
+            onChange={function (e) { setDefaultSubject(e.target.value); }}
+            style={{ height: 30, width: 154 }} ariaLabel="默认准则" />
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <span style={{ fontSize: 12.5, color: SUB, whiteSpace: 'nowrap' }}>纳税人类型</span>
+          <Select value={taxType} options={TAX_TYPES}
+            onChange={function (e) { setTaxType(e.target.value); }}
+            style={{ height: 30, width: 122 }} ariaLabel="纳税人类型" />
+        </div>
+
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 14, flexShrink: 0 }}>
+          <span style={v2aStyles.statText}>
+            共 <b style={v2aStyles.statNum}>{rows.length}</b> 个 · 已导入 <b style={v2aStyles.statNum}>{importedCount}</b> · 显示 <b style={v2aStyles.statNum}>{visibleRows.length}</b>
+          </span>
+          <button className="v2a-ghost v2a-ghost--lg" onClick={reload} disabled={reloading || running}>
+            <IconReload spin={reloading} />
+            {reloading ? '加载中…' : '重新加载账套'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  /* ============ 表格 ============ */
+  const COL = [44, 360, 104, 220, 220, 100];
+  const HEADERS = ['', '账套名称', '当前期间', '会计准则', '新账套单位名称', '状态'];
+
+  const emptyRow = (
+    <tr>
+      <td colSpan={6} style={{ height: 220, textAlign: 'center', borderBottom: 'none' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+          <span style={{ fontSize: 13.5, color: IK, fontWeight: 500 }}>没有匹配的账套</span>
+          <span style={{ fontSize: 12.5, color: SUB }}>试试更换检索关键词，或关闭「仅看未导入」</span>
+          <button className="v2a-link" style={{ marginTop: 2 }}
+            onClick={function () { setQuery(''); setOnlyUnimported(false); }}>重置筛选条件</button>
+        </div>
+      </td>
+    </tr>
+  );
+
+  const tableHint = visibleRows.length === 0 ? null : (
+    <div style={{
+      flexShrink: 0, display: 'flex', alignItems: 'center', gap: 10,
+      padding: '9px 16px', borderTop: '1px solid ' + LINE, background: PANEL
+    }}>
+      <span style={{ fontSize: 12.5, color: SUB, whiteSpace: 'nowrap' }}>
+        {q
+          ? '检索「' + query.trim() + '」命中 ' + visibleRows.length + ' 个账套'
+          : (onlyUnimported && importedCount > 0
+            ? '仅显示 ' + visibleRows.length + ' 个未导入账套 · ' + importedCount + ' 个已导入账套已隐藏'
+            : '已显示全部 ' + visibleRows.length + ' 个账套')}
+      </span>
+      {(q || (onlyUnimported && importedCount > 0))
+        ? <button className="v2a-link" style={{ fontSize: 12 }}
+            onClick={function () { setQuery(''); setOnlyUnimported(false); }}>
+            {q ? '清除检索' : '查看全部 ' + rows.length + ' 个账套'}
+          </button>
+        : null}
+    </div>
+  );
+
+  const tableCard = (
+    <div style={v2aStyles.tableArea}>
+      <div style={v2aStyles.tableInner}>
+        <div style={v2aStyles.card}>
+          <div className="v2a-tablewrap" style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+            <table className="v2a-table" style={{ flex: '0 0 auto' }}>
+              <colgroup>
+                {COL.map(function (w, i) { return <col key={i} style={{ width: w }} />; })}
+              </colgroup>
+              <thead>
+                <tr>
+                  <th style={{ padding: '0 0 0 14px' }}>
+                    <HeaderCheckbox checked={allChecked} indeterminate={someChecked && !allChecked}
+                      disabled={selectable.length === 0}
+                      onChange={toggleAll} />
+                  </th>
+                  {HEADERS.slice(1).map(function (h) { return <th key={h}>{h}</th>; })}
+                </tr>
+              </thead>
+              <tbody>
+                {visibleRows.length === 0 ? emptyRow : visibleRows.map(function (r) {
+                  const busy = isBusy(r);
+                  const rowClass = 'v2a-row' + (r.checked ? ' v2a-row--sel' : '') + (busy ? ' v2a-row--busy' : '');
+                  const subject = effectiveSubject(r);
+                  return (
+                    <tr key={r.id} className={rowClass}>
+                      <td style={{ padding: '0 0 0 14px' }}>
+                        <input type="checkbox" className="v2a-cb" checked={r.checked}
+                          disabled={isSuccess(r) || running}
+                          onChange={function () { toggleRow(r.id); }}
+                          aria-label={'选择账套 ' + r.name} />
+                      </td>
+                      <td>
+                        <div style={v2aStyles.nameCell}>
+                          <div style={v2aStyles.nameLine}>
+                            <span style={v2aStyles.nameText} title={r.name}>{r.name}</span>
+                            {r.imported ? <Tag tone="green">已导入</Tag> : null}
+                          </div>
+                          <span style={v2aStyles.idLine}>ID {r.id}</span>
+                        </div>
+                      </td>
+                      <td><span style={v2aStyles.period}>{r.period}</span></td>
+                      <td>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <Select value={subject} options={SUBJECT_OPTIONS} ariaLabel={'会计准则 · ' + r.name}
+                            onChange={function (e) { changeSubject(r.id, e.target.value); }}
+                            style={{ height: 30 }} />
+                          <div style={{ height: 14, display: 'flex', alignItems: 'center' }}>
+                            {r.manual ? (
+                              <button className="v2a-minitag v2a-minitag--click"
+                                title="点击恢复自动识别的准则"
+                                onClick={function () { resetSubject(r.id); }}>手动指定</button>
+                            ) : (!r.auto ? (
+                              <span className="v2a-minitag" title="该账套未自动识别，跟随上方「默认准则」">跟随默认准则</span>
+                            ) : null)}
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <input className={'v2a-input' + (r.status === '失败' && !r.unitName.trim() ? ' v2a-invalid' : '')}
+                          style={{ fontSize: 13 }}
+                          value={r.unitName}
+                          title={r.unitName}
+                          placeholder="请输入单位名称"
+                          aria-label={'新账套单位名称 · ' + r.name}
+                          onChange={function (e) { changeUnitName(r.id, e.target.value); }} />
+                      </td>
+                      <td><StatusTag status={r.status} /></td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {tableHint}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  /* ============ 底部操作条 ============ */
+  const pct = progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0;
+  const footer = (
+    <div style={Object.assign({}, v2aStyles.footer, { display: 'flex' })}>
+      <div style={Object.assign({}, v2aStyles.inner, v2aStyles.footerInner)}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <button className="v2a-primary" disabled={!canImport} onClick={startImport}>
+            <IconPlay />
+            {running ? '正在导入…' : '开始批量导入'}
+          </button>
+          <span style={{ fontSize: 12.5, color: SUB, whiteSpace: 'nowrap' }}>
+            已选 <b style={{ color: IK, fontWeight: 600 }}>{selectedCount}</b> 个账套
+          </span>
+        </div>
+        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span style={v2aStyles.progressText}>
+            进度：{progress.current}/{progress.total} · 成功 {progress.success} · 失败 {progress.fail}
+          </span>
+          <div className="v2a-progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+            <i style={{ width: pct + '%' }} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  /* ============ toast ============ */
+  const toastNode = toast ? (
+    <div className="v2a-toast" style={v2aStyles.toast} role="status">
+      <span style={{
+        width: 18, height: 18, borderRadius: '50%', background: GREEN_BG, color: GREEN,
+        display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0
+      }}><IconCheck size={10} /></span>
+      <span>{toast.text}</span>
+    </div>
+  ) : null;
+
+  return (
+    <div style={v2aStyles.app}>
+      {topbar}
+      {stepsBar}
+      {configArea}
+      {toolbar}
+      {tableCard}
+      {footer}
+      {toastNode}
+    </div>
+  );
+}
+
+const root = ReactDOM.createRoot(document.getElementById('root'));
+root.render(<App />);
+</script>
+</body>
+</html>

@@ -1,30 +1,48 @@
-import React, { useState } from "react";
-import { Layout, Typography } from "antd";
-import { APP_NAME, BRAND } from "./brand.js";
-import Home from "./Home.jsx";
-import ImportFlow from "./ImportFlow.jsx";
+import React, { useEffect, useState } from "react";
+import { api } from "./api.js";
+import Workbench from "./Workbench.jsx";
 
-const { Header, Content } = Layout;
-
+/**
+ * 单页工作台：平台切换内嵌在「来源平台登录」卡内，不再有独立首页。
+ * 平台列表由后端注册表驱动（GET /api/platforms）。
+ */
 export default function App() {
+  const [platforms, setPlatforms] = useState([]);
   const [platform, setPlatform] = useState(null);
 
+  useEffect(() => {
+    api
+      .platforms()
+      .then((d) => {
+        const list = d.platforms || [];
+        setPlatforms(list);
+        // 默认选中上次使用的平台；否则优先金蝶精斗云（主力平台）
+        const saved = localStorage.getItem("fxy.lastPlatform");
+        const preferred =
+          list.find((p) => p.id === saved) || list.find((p) => p.id === "jdy") || list[0];
+        if (preferred) setPlatform(preferred);
+      })
+      .catch(() => {});
+  }, []);
+
+  if (!platform) {
+    return (
+      <div style={{ display: "flex", height: "100%", alignItems: "center", justifyContent: "center" }}>
+        <span style={{ fontSize: 13.5, color: "#697386" }}>
+          {platforms.length === 0 ? "正在加载来源平台…" : "请选择来源平台"}
+        </span>
+      </div>
+    );
+  }
+
   return (
-    <Layout style={{ minHeight: "100vh" }}>
-      <Header style={{
-        display: "flex", alignItems: "center", background: "#fff",
-        borderBottom: "1px solid #e2e4e9", paddingInline: 20, height: 48, lineHeight: "48px",
-      }}>
-        <Typography.Text strong style={{ fontSize: 14 }}>{APP_NAME}</Typography.Text>
-        <Typography.Text type="secondary" style={{ fontSize: 12, marginLeft: 10 }}>
-          从主流财务软件迁移旧账数据到{BRAND}
-        </Typography.Text>
-      </Header>
-      <Content style={{ padding: 24, maxWidth: 980, width: "100%", margin: "0 auto" }}>
-        {platform === null
-          ? <Home onPick={setPlatform} />
-          : <ImportFlow platform={platform} onBack={() => setPlatform(null)} />}
-      </Content>
-    </Layout>
+    <Workbench
+      platforms={platforms}
+      platform={platform}
+      onPlatformChange={(p) => {
+        localStorage.setItem("fxy.lastPlatform", p.id);
+        setPlatform(p);
+      }}
+    />
   );
 }

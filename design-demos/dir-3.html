@@ -1,0 +1,1090 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>纷析云 · 旧账导入工作台</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#0D1117;color:#E6EDF3;overflow:hidden}
+  body{font-family:Inter,"Noto Sans SC",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
+  #root{height:100vh}
+  button{font-family:inherit}
+  input,select{font-family:inherit}
+
+  .v2c-input{width:100%;height:30px;background:#0D1117;border:1px solid rgba(255,255,255,.12);border-radius:6px;
+    color:#E6EDF3;font-size:13px;padding:0 10px;outline:none;transition:border-color .15s ease}
+  .v2c-input::placeholder{color:#8B949E}
+  .v2c-input:focus{border-color:#2F81F7}
+  .v2c-select{width:100%;height:30px;background:#0D1117;border:1px solid rgba(255,255,255,.12);border-radius:6px;
+    color:#E6EDF3;font-size:13px;padding:0 24px 0 10px;appearance:none;-webkit-appearance:none;cursor:pointer;
+    outline:none;transition:border-color .15s ease;text-overflow:ellipsis}
+  .v2c-select:focus{border-color:#2F81F7}
+  .v2c-select option{background:#161B22;color:#E6EDF3}
+  .v2c-select-sm{height:28px;font-size:13px;padding:0 22px 0 8px}
+  .v2c-check{width:15px;height:15px;accent-color:#2F81F7;cursor:pointer;margin:0;vertical-align:middle}
+  .v2c-check:disabled{cursor:not-allowed;accent-color:#3D444D}
+  .v2c-btn-primary{border:1px solid #2F81F7;background:#2F81F7;color:#0D1117;font-weight:600;border-radius:6px;
+    cursor:pointer;transition:background .15s ease,border-color .15s ease}
+  .v2c-btn-primary:hover:not(:disabled){background:#4C96F8;border-color:#4C96F8}
+  .v2c-btn-primary:disabled{background:rgba(47,129,247,.14);border-color:rgba(47,129,247,.24);color:#8B949E;cursor:not-allowed}
+  .v2c-btn-ghost{border:1px solid rgba(255,255,255,.12);background:transparent;color:#C9D1D9;border-radius:6px;
+    cursor:pointer;transition:border-color .15s ease,background .15s ease}
+  .v2c-btn-ghost:hover:not(:disabled){border-color:rgba(255,255,255,.22);background:rgba(255,255,255,.03)}
+  .v2c-btn-ghost:disabled{color:#8B949E;cursor:not-allowed}
+  .v2c-link{border:none;background:none;padding:0;color:#2F81F7;font-size:12px;cursor:pointer;white-space:nowrap}
+  .v2c-link:hover{color:#79B8FF;text-decoration:underline}
+  .v2c-switch{border:1px solid rgba(255,255,255,.12);background:#30363D;border-radius:999px;width:34px;height:20px;
+    padding:2px;display:flex;align-items:center;cursor:pointer;flex-shrink:0;
+    transition:background .15s ease,border-color .15s ease}
+  .v2c-switch[aria-checked="true"]{background:#2F81F7;border-color:#2F81F7}
+  .v2c-row:hover td{background:rgba(255,255,255,.022)}
+  .v2c-row-sel td{background:rgba(47,129,247,.07)}
+  .v2c-row-sel td:first-child{box-shadow:inset 2px 0 0 #2F81F7}
+  .v2c-row-sel:hover td{background:rgba(47,129,247,.1)}
+  .v2c-pulse{animation:v2cPulse 1s ease-in-out infinite}
+  @keyframes v2cPulse{0%,100%{opacity:1}50%{opacity:.3}}
+  .v2c-scroll{scrollbar-width:thin;scrollbar-color:#30363D transparent}
+  .v2c-scroll::-webkit-scrollbar{width:8px;height:8px}
+  .v2c-scroll::-webkit-scrollbar-thumb{background:#30363D;border-radius:8px}
+  .v2c-scroll::-webkit-scrollbar-track{background:transparent}
+  .v2c-tbl thead th{position:sticky;top:0;z-index:1;background:#161B22}
+  :focus-visible{outline:2px solid #2F81F7;outline-offset:2px}
+  @media (max-width:1360px){
+    .v2c-main{padding-left:16px !important;padding-right:16px !important}
+    .v2c-topbar{padding-left:16px !important;padding-right:16px !important}
+  }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef } = React;
+
+/* ────────────────────────────────────────────────────────────
+   C 版设计语言 · 暗色数据工作台
+   底 #0D1117 / 面板 #161B22 / 发丝线 rgba(255,255,255,.08)
+   文字 #E6EDF3 · 次级 #8B949E · 唯一 accent #2F81F7
+   语义绿 #3FB950（已导入/成功）· 语义红 #F85149（失败）
+   圆角 6px · 无发光 · 无模糊 · 无渐变
+   ──────────────────────────────────────────────────────────── */
+const v2cStyles = {
+  /* 骨架 */
+  root: {
+    height: '100vh', display: 'flex', flexDirection: 'column', minHeight: 0,
+    background: '#0D1117', color: '#E6EDF3', fontSize: 14, lineHeight: 1.5,
+  },
+
+  /* 顶栏 52 */
+  topbar: {
+    height: 52, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 12,
+    padding: '0 24px', borderBottom: '1px solid rgba(255,255,255,.08)',
+  },
+  brand: { display: 'flex', alignItems: 'center', gap: 9, whiteSpace: 'nowrap' },
+  brandMark: { color: '#2F81F7', fontSize: 13, lineHeight: 1 },
+  brandName: { fontSize: 15, fontWeight: 600, letterSpacing: '.01em' },
+  brandSep: { width: 1, height: 14, background: 'rgba(255,255,255,.14)', margin: '0 2px' },
+  brandSub: { fontSize: 13, color: '#8B949E' },
+  topGroup: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 },
+  topLabel: { fontSize: 12, color: '#8B949E', whiteSpace: 'nowrap' },
+  segmented: {
+    display: 'flex', gap: 2, padding: 2, background: '#161B22',
+    border: '1px solid rgba(255,255,255,.08)', borderRadius: 6,
+  },
+  segBtn: {
+    borderWidth: 1, borderStyle: 'solid', borderColor: 'transparent',
+    background: 'transparent', color: '#8B949E',
+    padding: '4px 12px', borderRadius: 4, fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap',
+    transition: 'color .15s ease,background .15s ease',
+  },
+  segActive: {
+    background: 'rgba(47,129,247,.14)', color: '#2F81F7', borderColor: 'rgba(47,129,247,.4)',
+  },
+  topUser: {
+    display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 16, marginLeft: 8,
+    borderLeft: '1px solid rgba(255,255,255,.08)', whiteSpace: 'nowrap',
+  },
+  userName: { fontSize: 13, color: '#C9D1D9' },
+
+  /* 状态条 44 —— 全站唯一的统计位置 */
+  statusbar: {
+    height: 44, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 10,
+    padding: '0 24px', borderBottom: '1px solid rgba(255,255,255,.08)',
+  },
+  statusItem: { display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, color: '#C9D1D9', whiteSpace: 'nowrap' },
+  statusKey: { fontSize: 13, color: '#8B949E' },
+  statusSep: { color: '#484F58', margin: '0 2px' },
+  statusRight: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 },
+  statusNum: { fontFamily: '"JetBrains Mono", monospace', fontSize: 13, color: '#E6EDF3', fontVariantNumeric: 'tabular-nums' },
+  statusPct: { fontFamily: '"JetBrains Mono", monospace', fontSize: 12, color: '#8B949E', minWidth: 34, textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
+  track: { height: 3, borderRadius: 3, background: 'rgba(255,255,255,.08)', overflow: 'hidden' },
+  trackFill: { height: '100%', background: '#2F81F7', borderRadius: 3, transition: 'width .3s ease' },
+
+  /* 主区 */
+  main: {
+    flex: 1, minHeight: 0, width: '100%', maxWidth: 1440, margin: '0 auto',
+    padding: '14px 24px', display: 'flex', flexDirection: 'column', gap: 12,
+  },
+
+  /* 流程条 44 */
+  steps: {
+    height: 44, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 0,
+    padding: '0 16px', background: '#161B22',
+    border: '1px solid rgba(255,255,255,.08)', borderRadius: 6,
+  },
+  stepsLabel: { fontSize: 12, color: '#8B949E', marginRight: 14, whiteSpace: 'nowrap' },
+  stepItem: { display: 'flex', alignItems: 'center', gap: 8, whiteSpace: 'nowrap' },
+  stepChip: {
+    width: 20, height: 20, borderRadius: 6,
+    borderWidth: 1, borderStyle: 'solid', borderColor: 'rgba(255,255,255,.14)',
+    display: 'flex', alignItems: 'center', justifyContent: 'center',
+    fontFamily: '"JetBrains Mono", monospace', fontSize: 12, color: '#8B949E', flexShrink: 0,
+  },
+  stepChipActive: { background: 'rgba(47,129,247,.16)', borderColor: '#2F81F7', color: '#2F81F7' },
+  stepChipDone: { borderColor: 'rgba(255,255,255,.14)', color: '#8B949E' },
+  stepLabel: { fontSize: 13, color: '#8B949E' },
+  stepLabelActive: { color: '#E6EDF3', fontWeight: 500 },
+  stepConn: { width: 26, height: 1, background: 'rgba(255,255,255,.12)', margin: '0 12px', flexShrink: 0 },
+  stepConnDone: { background: 'rgba(255,255,255,.18)' },
+
+  /* 左右分栏 */
+  work: { flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: '300px minmax(0,1fr)', gap: 12 },
+  aside: { display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0, overflowY: 'auto', paddingRight: 2 },
+
+  /* 卡片 */
+  card: { background: '#161B22', border: '1px solid rgba(255,255,255,.08)', borderRadius: 6, padding: 14, flexShrink: 0 },
+  cardHead: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 12 },
+  cardTitle: { fontSize: 13, fontWeight: 600, color: '#E6EDF3' },
+  tag: {
+    display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px', borderRadius: 6,
+    borderWidth: 1, borderStyle: 'solid', borderColor: 'rgba(255,255,255,.1)',
+    background: 'rgba(255,255,255,.03)', fontSize: 12, color: '#8B949E', whiteSpace: 'nowrap',
+  },
+  tagOk: { color: '#3FB950', borderColor: 'rgba(63,185,80,.3)', background: 'rgba(63,185,80,.08)' },
+  dot: { width: 6, height: 6, borderRadius: '50%', flexShrink: 0, display: 'inline-block' },
+  dotGreen: { background: '#3FB950' },
+  dotAccent: { background: '#2F81F7' },
+  dotMuted: { background: '#6E7681' },
+
+  subRow: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 },
+  subName: { fontSize: 13, color: '#E6EDF3', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  subMono: {
+    fontFamily: '"JetBrains Mono", monospace', fontSize: 12, color: '#8B949E',
+    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+  },
+  divider: { height: 1, background: 'rgba(255,255,255,.06)', margin: '11px 0' },
+  field: { marginBottom: 8 },
+  formLabel: { fontSize: 12, color: '#8B949E', marginBottom: 4, lineHeight: '16px' },
+  checkLine: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#C9D1D9', cursor: 'pointer', margin: '0 0 10px' },
+  hint: { fontSize: 12, color: '#F85149', marginTop: 8 },
+  authForm: { display: 'flex', flexDirection: 'column', gap: 0 },
+
+  /* 筛选卡 */
+  searchWrap: { position: 'relative', marginBottom: 4 },
+  searchIcon: { position: 'absolute', left: 9, top: 9, display: 'flex', pointerEvents: 'none' },
+  searchInput: { paddingLeft: 30 },
+  toggleRow: {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+    fontSize: 13, color: '#E6EDF3', padding: '8px 0', marginTop: 8,
+    borderTop: '1px solid rgba(255,255,255,.06)', borderBottom: '1px solid rgba(255,255,255,.06)',
+  },
+  switchKnob: { width: 14, height: 14, borderRadius: '50%', background: '#E6EDF3', transition: 'transform .15s ease' },
+  switchKnobOn: { transform: 'translateX(14px)' },
+  filterField: { marginTop: 10 },
+  countMono: { fontFamily: '"JetBrains Mono", monospace', fontSize: 12, color: '#E6EDF3', fontVariantNumeric: 'tabular-nums' },
+  reloadBtn: { width: '100%', height: 30, fontSize: 13, marginTop: 10 },
+
+  /* 表格面板 */
+  tablePanel: {
+    background: '#161B22', border: '1px solid rgba(255,255,255,.08)', borderRadius: 6,
+    display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, overflow: 'hidden',
+  },
+  tableHead: {
+    height: 46, flexShrink: 0, padding: '0 16px', borderBottom: '1px solid rgba(255,255,255,.08)',
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
+  },
+  tableHeadLeft: { display: 'flex', alignItems: 'baseline', gap: 10, minWidth: 0 },
+  tableTitle: { fontSize: 14, fontWeight: 600, color: '#E6EDF3', whiteSpace: 'nowrap' },
+  tableCount: { display: 'flex', alignItems: 'baseline', gap: 4, fontSize: 12, color: '#8B949E', whiteSpace: 'nowrap' },
+  compareTag: {
+    display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 9px', borderRadius: 6,
+    border: '1px solid rgba(47,129,247,.28)', background: 'rgba(47,129,247,.07)',
+    fontSize: 12, color: '#79B8FF', whiteSpace: 'nowrap',
+  },
+  tableWrap: { flex: 1, minHeight: 0, overflow: 'auto', padding: '0 16px' },
+  table: { width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse' },
+  th: {
+    height: 38, paddingTop: 0, paddingBottom: 0, paddingLeft: 0, paddingRight: 0,
+    textAlign: 'left', verticalAlign: 'middle',
+    fontSize: 12, fontWeight: 500, color: '#8B949E', whiteSpace: 'nowrap',
+    borderBottom: '1px solid rgba(255,255,255,.08)',
+  },
+  tr: { height: 70 },
+  td: { paddingTop: 0, paddingBottom: 0, paddingLeft: 0, paddingRight: 0, verticalAlign: 'middle', borderBottom: '1px solid rgba(255,255,255,.06)' },
+
+  /* 行内内容 */
+  nameWrap: { paddingRight: 12, minWidth: 0 },
+  nameText: { fontSize: 14, color: '#E6EDF3', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: '20px' },
+  codeText: {
+    fontFamily: '"JetBrains Mono", monospace', fontSize: 12, color: '#8B949E',
+    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', lineHeight: '18px',
+  },
+  periodText: { fontFamily: '"JetBrains Mono", monospace', fontSize: 13, color: '#E6EDF3', fontVariantNumeric: 'tabular-nums' },
+  inlineField: { display: 'flex', alignItems: 'center', gap: 6, paddingRight: 10, minWidth: 0 },
+  selectShell: { position: 'relative', flex: 1, minWidth: 0 },
+  selectCaret: { position: 'absolute', right: 7, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', display: 'flex' },
+  manualSlot: { width: 10, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' },
+  manualDot: { width: 6, height: 6, borderRadius: '50%', background: '#2F81F7', display: 'inline-block' },
+  unitWrap: { paddingRight: 12, minWidth: 0 },
+  unitInput: { height: 28, fontSize: 13, padding: '0 8px' },
+  unitInputError: { borderColor: '#F85149' },
+  statusCell: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, whiteSpace: 'nowrap' },
+  statusIdle: { color: '#8B949E' },
+  statusRunning: { color: '#2F81F7' },
+  statusSuccess: { color: '#3FB950' },
+  statusFail: { color: '#F85149' },
+  statusEmpty: { color: '#6E7681', fontSize: 12 },
+  statusIcon: { display: 'flex', flexShrink: 0 },
+
+  /* 空态 */
+  empty: {
+    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+    gap: 8, padding: '64px 24px', textAlign: 'center',
+  },
+  emptyMark: {
+    width: 36, height: 36, borderRadius: 6, border: '1px solid rgba(255,255,255,.1)',
+    display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#8B949E', marginBottom: 2,
+  },
+  emptyTitle: { fontSize: 14, fontWeight: 600, color: '#E6EDF3' },
+  emptyText: { fontSize: 13, color: '#8B949E', maxWidth: 420, lineHeight: 1.6 },
+
+  /* 底部操作条 56 */
+  footer: { height: 56, flexShrink: 0, borderTop: '1px solid rgba(255,255,255,.08)', background: '#0D1117' },
+  footerInner: {
+    height: '100%', width: '100%', maxWidth: 1440, margin: '0 auto', padding: '0 24px',
+    display: 'flex', alignItems: 'center', gap: 16,
+  },
+  selGroup: { display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 },
+  selLabel: { fontSize: 13, color: '#8B949E', whiteSpace: 'nowrap' },
+  selCount: {
+    fontFamily: '"JetBrains Mono", monospace', fontSize: 17, fontWeight: 600, color: '#2F81F7',
+    fontVariantNumeric: 'tabular-nums',
+  },
+  selUnit: { fontSize: 13, color: '#E6EDF3', whiteSpace: 'nowrap' },
+  footerDivider: { color: '#484F58', margin: '0 4px' },
+  selHint: { fontSize: 12, color: '#8B949E', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+  progressGroup: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 },
+  progressText: { display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: '#8B949E', whiteSpace: 'nowrap' },
+  monoStrong: { fontFamily: '"JetBrains Mono", monospace', fontSize: 12, color: '#E6EDF3', fontVariantNumeric: 'tabular-nums' },
+  monoOk: { fontFamily: '"JetBrains Mono", monospace', fontSize: 12, color: '#3FB950', fontVariantNumeric: 'tabular-nums' },
+  monoBad: { fontFamily: '"JetBrains Mono", monospace', fontSize: 12, color: '#F85149', fontVariantNumeric: 'tabular-nums' },
+  progressTrack: { width: 96, height: 3, borderRadius: 3, background: 'rgba(255,255,255,.08)', overflow: 'hidden' },
+  progressFill: { height: '100%', background: '#2F81F7', borderRadius: 3, transition: 'width .25s ease' },
+  importBtn: { height: 34, padding: '0 20px', fontSize: 14, flexShrink: 0 },
+
+  /* 完成提示 */
+  toast: {
+    position: 'fixed', right: 24, bottom: 72, zIndex: 30,
+    display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px 10px 14px',
+    background: '#161B22', border: '1px solid rgba(63,185,80,.35)', borderRadius: 6,
+    fontSize: 13, color: '#E6EDF3', maxWidth: 420,
+  },
+  toastText: { lineHeight: 1.4 },
+  toastClose: {
+    border: 'none', background: 'transparent', color: '#8B949E', cursor: 'pointer',
+    fontSize: 14, lineHeight: 1, padding: '2px 4px', marginLeft: 2, borderRadius: 4,
+  },
+};
+
+/* ── 图标 ─────────────────────────────────────────────────── */
+function IconSearch() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#8B949E" strokeWidth="1.6" aria-hidden="true">
+      <circle cx="7" cy="7" r="4.4" /><path d="M10.4 10.4L14 14" strokeLinecap="round" />
+    </svg>
+  );
+}
+function IconCheck({ color }) {
+  return (
+    <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke={color || '#8B949E'} strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 6.4l2.6 2.6L10 3.2" />
+    </svg>
+  );
+}
+function IconCross({ color }) {
+  return (
+    <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke={color || '#F85149'} strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+      <path d="M2.6 2.6l6.8 6.8M9.4 2.6L2.6 9.4" />
+    </svg>
+  );
+}
+function IconCaret() {
+  return (
+    <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="#8B949E" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 4.6L6 7.6l3-3" />
+    </svg>
+  );
+}
+function IconRefresh() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ display: 'block' }}>
+      <path d="M12 7a5 5 0 1 1-1.6-3.7" /><path d="M12 1.6V4h-2.4" />
+    </svg>
+  );
+}
+
+/* ── 真实数据（来自接口，不编造）────────────────────────────── */
+const STANDARD_OPTIONS = [
+  '小企业会计准则',
+  '企业会计准则',
+  '企业会计准则(2019未执行新准则)',
+  '企业会计准则(2019已执行新准则)',
+  '民间非营利组织会计制度',
+  '农民专业合作社财务会计制度',
+  '工会会计制度',
+];
+const TAX_OPTIONS = ['小规模纳税人', '一般纳税人'];
+const PLATFORMS = ['柠檬云', '金蝶精斗云'];
+const PLATFORM_META = {
+  '柠檬云': { user: '刘璐', pass: 'nm2024' },
+  '金蝶精斗云': { user: '陈凌峰', pass: 'jd2024' },
+};
+const STEPS = [
+  { title: '授权纷析云账号' },
+  { title: '登录来源平台' },
+  { title: '比对并导入' },
+];
+const ACCOUNTS = [
+  { id: 'a1', name: '山东问云机械有限公司（新）', code: '79434914931206', period: '202412', imported: true, auto: '小企业会计准则' },
+  { id: 'a2', name: '杨惠迁移专业版', code: '791218917942672', period: '202204', imported: true, auto: '小企业会计准则' },
+  { id: 'a3', name: '福州立远方供应链管理有限公司', code: '79416915946900', period: '202007', imported: true, auto: '企业会计准则' },
+  { id: 'a4', name: '福清市餐饮烹饪行业协会', code: '791021915931486', period: '202208', imported: false, auto: '民间非营利组织会计制度' },
+  { id: 'a5', name: '福建书墨林教育咨询有限公司', code: '79605914947125', period: '202101', imported: false, auto: '小企业会计准则' },
+  { id: 'a6', name: '福州四道菜餐饮管理有限公司', code: '79416915946985', period: '201601', imported: false, auto: '小企业会计准则' },
+  { id: 'a7', name: '26', code: '7984091298651', period: '202601', imported: false, auto: null },
+  { id: 'a8', name: '25', code: '79138091198843', period: '202501', imported: false, auto: null },
+];
+
+function buildRows(defaultStandard) {
+  const fallback = defaultStandard || STANDARD_OPTIONS[0];
+  return ACCOUNTS.map((a) => ({
+    ...a,
+    standard: a.auto || fallback,
+    manual: false,
+    unit: a.name,
+    status: a.imported ? 'done' : 'idle',
+  }));
+}
+
+function V2cApp() {
+  const timersRef = useRef([]);
+  const rowsRef = useRef([]);
+
+  /* 纷析云授权 */
+  const [fundAuthorized, setFundAuthorized] = useState(true);
+  const [fundEditing, setFundEditing] = useState(false);
+  const [fundServer, setFundServer] = useState('http://localhost:9012');
+  const [fundAccount, setFundAccount] = useState('夏悸');
+  const [fundPassword, setFundPassword] = useState('fx2024');
+  const [fundRemember, setFundRemember] = useState(true);
+
+  /* 来源平台登录 */
+  const [platform, setPlatform] = useState('金蝶精斗云');
+  const [srcLoggedIn, setSrcLoggedIn] = useState(true);
+  const [srcAccount, setSrcAccount] = useState('陈凌峰');
+  const [srcPassword, setSrcPassword] = useState('jd2024');
+  const [srcRemember, setSrcRemember] = useState(true);
+  const [srcLoading, setSrcLoading] = useState(false);
+  const [loginHint, setLoginHint] = useState('');
+
+  /* 账套与筛选 */
+  const [rows, setRows] = useState(() => buildRows(STANDARD_OPTIONS[0]));
+  const [search, setSearch] = useState('');
+  const [onlyPending, setOnlyPending] = useState(false);
+  const [defaultStandard, setDefaultStandard] = useState(STANDARD_OPTIONS[0]);
+  const [taxpayer, setTaxpayer] = useState(TAX_OPTIONS[0]);
+  const [selected, setSelected] = useState([]);
+  const [reloading, setReloading] = useState(false);
+
+  /* 导入 */
+  const [importing, setImporting] = useState(false);
+  const [done, setDone] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [success, setSuccess] = useState(0);
+  const [fail, setFail] = useState(0);
+  const [toast, setToast] = useState(null);
+
+  useEffect(() => { rowsRef.current = rows; }, [rows]);
+  useEffect(() => () => { timersRef.current.forEach((t) => clearTimeout(t)); }, []);
+  useEffect(() => {
+    if (!toast) return undefined;
+    const t = setTimeout(() => setToast(null), 6000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  /* ── 派生数据 ── */
+  const importedCount = rows.filter((r) => r.imported).length;
+  const importedPct = rows.length ? Math.round((importedCount / rows.length) * 100) : 0;
+  const unresolvedCount = rows.filter((r) => r.auto === null).length;
+  const query = search.trim().toLowerCase();
+  const visibleRows = rows.filter((r) => {
+    const hit = !query || r.name.toLowerCase().indexOf(query) >= 0 || r.code.indexOf(query) >= 0;
+    return hit && (!onlyPending || !r.imported);
+  });
+  const selectableIds = visibleRows.filter((r) => !r.imported).map((r) => r.id);
+  const allSelected = selectableIds.length > 0 && selectableIds.every((id) => selected.indexOf(id) >= 0);
+  const someSelected = selectableIds.some((id) => selected.indexOf(id) >= 0);
+  const step = !fundAuthorized ? 1 : !srcLoggedIn ? 2 : 3;
+
+  /* ── 交互 ── */
+  const clearTimers = () => {
+    timersRef.current.forEach((t) => clearTimeout(t));
+    timersRef.current = [];
+  };
+
+  const switchPlatform = (next) => {
+    if (next === platform) return;
+    clearTimers();
+    const meta = PLATFORM_META[next];
+    setPlatform(next);
+    setSrcLoggedIn(false);
+    setSrcAccount(meta.user);
+    setSrcPassword(meta.pass);
+    setLoginHint('');
+    setRows([]);
+    setSelected([]);
+    setSearch('');
+    setOnlyPending(false);
+    setImporting(false);
+    setDone(0);
+    setTotal(0);
+    setSuccess(0);
+    setFail(0);
+    setToast(null);
+  };
+
+  const handleLogin = () => {
+    if (!srcAccount.trim() || !srcPassword.trim()) {
+      setLoginHint('请输入账号与密码后再登录');
+      return;
+    }
+    setLoginHint('');
+    setSrcLoading(true);
+    const t = setTimeout(() => {
+      setSrcLoggedIn(true);
+      setSrcLoading(false);
+      setRows(buildRows(defaultStandard));
+      setSelected([]);
+      setImporting(false);
+      setDone(0);
+      setTotal(0);
+      setSuccess(0);
+      setFail(0);
+      setToast(null);
+    }, 650);
+    timersRef.current.push(t);
+  };
+
+  const switchAccount = () => {
+    clearTimers();
+    setSrcLoggedIn(false);
+    setRows([]);
+    setSelected([]);
+    setImporting(false);
+    setDone(0); setTotal(0); setSuccess(0); setFail(0);
+    setToast(null);
+  };
+
+  const submitFundAuth = () => {
+    if (!fundServer.trim() || !fundAccount.trim() || !fundPassword.trim()) {
+      return;
+    }
+    setFundEditing(false);
+    setFundAuthorized(true);
+  };
+
+  const setRowStandard = (id, value) => {
+    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, standard: value, manual: true } : r)));
+  };
+
+  const applyDefaultStandard = (value) => {
+    setDefaultStandard(value);
+    setRows((prev) => prev.map((r) => (r.auto === null && !r.manual ? { ...r, standard: value } : r)));
+  };
+
+  const setRowUnit = (id, value) => {
+    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, unit: value } : r)));
+  };
+
+  const toggleRow = (id) => {
+    setSelected((prev) => (prev.indexOf(id) >= 0 ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const toggleAll = () => {
+    if (allSelected) {
+      setSelected((prev) => prev.filter((id) => selectableIds.indexOf(id) < 0));
+    } else {
+      setSelected((prev) => Array.from(new Set([...prev, ...selectableIds])));
+    }
+  };
+
+  const resetFilters = () => {
+    setSearch('');
+    setOnlyPending(false);
+    setDefaultStandard(STANDARD_OPTIONS[0]);
+    setTaxpayer(TAX_OPTIONS[0]);
+    setRows((prev) => prev.map((r) => (r.auto === null ? { ...r, standard: STANDARD_OPTIONS[0], manual: false } : r)));
+  };
+
+  const reloadAccounts = () => {
+    if (reloading) return;
+    setReloading(true);
+    const t = setTimeout(() => {
+      setRows((prev) => prev.map((r) => ({ ...r, status: r.imported ? 'done' : 'idle' })));
+      setSelected((prev) => prev.filter((id) => {
+        const row = rowsRef.current.find((r) => r.id === id);
+        return row ? !row.imported : false;
+      }));
+      setReloading(false);
+    }, 600);
+    timersRef.current.push(t);
+  };
+
+  const startImport = () => {
+    if (importing) return;
+    const ids = selected.filter((id) => {
+      const row = rowsRef.current.find((r) => r.id === id);
+      return row && !row.imported;
+    });
+    if (ids.length === 0) return;
+
+    setImporting(true);
+    setToast(null);
+    setTotal(ids.length);
+    setDone(0);
+    setSuccess(0);
+    setFail(0);
+    setRows((prev) => prev.map((r) => (ids.indexOf(r.id) >= 0 ? { ...r, status: 'idle' } : r)));
+
+    let index = 0;
+    let okCount = 0;
+    let badCount = 0;
+
+    const finish = () => {
+      setImporting(false);
+      setSelected([]);
+      setToast({ success: okCount, fail: badCount });
+    };
+
+    const run = () => {
+      if (index >= ids.length) { finish(); return; }
+      const id = ids[index];
+      const current = rowsRef.current.find((r) => r.id === id);
+      const unitValue = current ? current.unit : '';
+      setDone(index + 1);
+      setRows((prev) => prev.map((r) => (r.id === id ? { ...r, status: 'running' } : r)));
+
+      const t = setTimeout(() => {
+        const good = unitValue.trim().length > 0;
+        if (good) { okCount += 1; setSuccess(okCount); } else { badCount += 1; setFail(badCount); }
+        setRows((prev) => prev.map((r) => (r.id === id
+          ? { ...r, status: good ? 'success' : 'fail', imported: good ? true : r.imported }
+          : r)));
+        index += 1;
+        if (index >= ids.length) { finish(); } else { run(); }
+      }, 300);
+      timersRef.current.push(t);
+    };
+
+    run();
+  };
+
+  /* ── 空态文案 ── */
+  let emptyTitle = '没有匹配的账套';
+  let emptyText = '调整检索关键词，或关闭「仅看未导入」查看已导入的账套。';
+  if (!srcLoggedIn) {
+    emptyTitle = '未加载来源平台账套';
+    emptyText = '在左侧填写来源平台账号与密码，点击「登录并加载账号」后自动拉取账套并与纷析云比对。';
+  } else if (rows.length === 0) {
+    emptyTitle = '暂无账套';
+    emptyText = '来源平台下没有可导入的账套，可切换平台后重试。';
+  }
+
+  const platformAccount = PLATFORM_META[platform];
+
+  return (
+    <div style={v2cStyles.root}>
+
+      {/* ══ 顶栏 ══ */}
+      <header style={v2cStyles.topbar} className="v2c-topbar">
+        <div style={v2cStyles.brand}>
+          <span style={v2cStyles.brandMark} aria-hidden="true">◆</span>
+          <span style={v2cStyles.brandName}>纷析云</span>
+          <span style={v2cStyles.brandSep} />
+          <span style={v2cStyles.brandSub}>旧账导入</span>
+        </div>
+        <div style={v2cStyles.topGroup}>
+          <span style={v2cStyles.topLabel}>当前平台</span>
+          <div style={v2cStyles.segmented} role="group" aria-label="来源平台">
+            {PLATFORMS.map((p) => (
+              <button
+                key={p} type="button"
+                style={{ ...v2cStyles.segBtn, ...(p === platform ? v2cStyles.segActive : {}) }}
+                onClick={() => switchPlatform(p)}
+                aria-pressed={p === platform}
+              >{p}</button>
+            ))}
+          </div>
+        </div>
+        <div style={v2cStyles.topUser} aria-label={'当前用户 ' + fundAccount}>
+          <span style={{ ...v2cStyles.dot, ...v2cStyles.dotGreen }} aria-hidden="true" />
+          <span style={v2cStyles.topLabel}>当前用户</span>
+          <span style={v2cStyles.userName}>{fundAccount}</span>
+        </div>
+      </header>
+
+      {/* ══ 状态条 44（唯一统计位：授权 / 来源 / 已导入比例）══ */}
+      <div style={v2cStyles.statusbar} role="status" aria-live="polite">
+        <span style={v2cStyles.statusItem}>
+          <span style={{ ...v2cStyles.dot, ...(fundAuthorized ? v2cStyles.dotGreen : v2cStyles.dotMuted) }} />
+          {fundAuthorized ? '已授权' : '未授权'}
+        </span>
+        <span style={v2cStyles.statusSep} aria-hidden="true">·</span>
+        <span style={v2cStyles.statusItem}>
+          <span style={v2cStyles.statusKey}>来源</span>
+          <span>{platform}</span>
+        </span>
+        <span style={v2cStyles.statusSep} aria-hidden="true">·</span>
+        <span style={v2cStyles.statusItem}>
+          <span style={v2cStyles.statusKey}>共</span>
+          <span style={v2cStyles.statusNum}>{rows.length}</span>
+          <span style={v2cStyles.statusKey}>个账套</span>
+        </span>
+        <div style={v2cStyles.statusRight}>
+          <span style={v2cStyles.statusKey}>已导入</span>
+          <span style={v2cStyles.statusNum}>{importedCount} / {rows.length}</span>
+          <div style={{ ...v2cStyles.track, width: 140, marginLeft: 2 }}>
+            <div style={{ ...v2cStyles.trackFill, width: importedPct + '%' }} />
+          </div>
+          <span style={v2cStyles.statusPct}>{importedPct}%</span>
+        </div>
+      </div>
+
+      {/* ══ 主体 ══ */}
+      <main style={v2cStyles.main} className="v2c-main">
+
+        {/* 三步步骤条 */}
+        <nav style={v2cStyles.steps} aria-label="导入流程">
+          <span style={v2cStyles.stepsLabel}>流程</span>
+          {STEPS.map((s, i) => {
+            const state = i + 1 < step ? 'done' : i + 1 === step ? 'active' : 'todo';
+            return (
+              <React.Fragment key={s.title}>
+                {i > 0 && (
+                  <span style={{ ...v2cStyles.stepConn, ...(i < step ? v2cStyles.stepConnDone : {}) }} aria-hidden="true" />
+                )}
+                <span style={v2cStyles.stepItem}>
+                  <span style={{
+                    ...v2cStyles.stepChip,
+                    ...(state === 'active' ? v2cStyles.stepChipActive : state === 'done' ? v2cStyles.stepChipDone : {}),
+                  }}>
+                    {state === 'done' ? <IconCheck /> : i + 1}
+                  </span>
+                  <span style={{ ...v2cStyles.stepLabel, ...(state === 'active' ? v2cStyles.stepLabelActive : {}) }}>
+                    {s.title}
+                  </span>
+                </span>
+              </React.Fragment>
+            );
+          })}
+        </nav>
+
+        <div style={v2cStyles.work}>
+
+          {/* ── 左栏 300 ── */}
+          <aside style={v2cStyles.aside} className="v2c-scroll">
+
+            {/* 连接授权：纷析云授权区 + 来源平台登录区 */}
+            <section style={v2cStyles.card} aria-label="连接授权">
+              <div style={v2cStyles.cardHead}>
+                <span style={v2cStyles.cardTitle}>连接授权</span>
+                <span style={{ ...v2cStyles.tag, ...(fundAuthorized ? v2cStyles.tagOk : {}) }}>
+                  <span style={{ ...v2cStyles.dot, ...(fundAuthorized ? v2cStyles.dotGreen : v2cStyles.dotMuted) }} />
+                  {fundAuthorized ? '纷析云已授权' : '纷析云未授权'}
+                </span>
+              </div>
+
+              {/* 纷析云授权区 */}
+              {fundAuthorized && !fundEditing ? (
+                <div style={{ ...v2cStyles.subRow, justifyContent: 'space-between' }}>
+                  <span style={{ ...v2cStyles.subRow, minWidth: 0 }}>
+                    <span style={v2cStyles.subName}>{fundAccount}</span>
+                    <span style={v2cStyles.subMono} title={fundServer}>@ {fundServer}</span>
+                  </span>
+                  <button type="button" className="v2c-link" onClick={() => setFundEditing(true)}>重新授权</button>
+                </div>
+              ) : (
+                <div style={v2cStyles.authForm}>
+                  <div style={v2cStyles.field}>
+                    <div style={v2cStyles.formLabel}>服务器地址</div>
+                    <input className="v2c-input" type="text" value={fundServer}
+                      onChange={(e) => setFundServer(e.target.value)} aria-label="纷析云服务器地址" />
+                  </div>
+                  <div style={v2cStyles.field}>
+                    <div style={v2cStyles.formLabel}>账号</div>
+                    <input className="v2c-input" type="text" value={fundAccount}
+                      onChange={(e) => setFundAccount(e.target.value)} aria-label="纷析云账号" />
+                  </div>
+                  <div style={v2cStyles.field}>
+                    <div style={v2cStyles.formLabel}>密码</div>
+                    <input className="v2c-input" type="password" value={fundPassword}
+                      onChange={(e) => setFundPassword(e.target.value)} aria-label="纷析云密码" />
+                  </div>
+                  <label style={v2cStyles.checkLine}>
+                    <input className="v2c-check" type="checkbox" checked={fundRemember}
+                      onChange={(e) => setFundRemember(e.target.checked)} />
+                    <span>记住账号密码</span>
+                  </label>
+                  <button type="button" className="v2c-btn-ghost"
+                    style={{ width: '100%', height: 30, fontSize: 13 }}
+                    onClick={submitFundAuth}>授权纷析云</button>
+                </div>
+              )}
+
+              <div style={v2cStyles.divider} />
+
+              {/* 来源平台登录区 */}
+              <div style={{ ...v2cStyles.subRow, justifyContent: 'space-between', marginBottom: 10 }}>
+                <span style={{ ...v2cStyles.subRow, minWidth: 0 }}>
+                  <span style={v2cStyles.subName}>来源平台</span>
+                  <span style={{ fontSize: 13, color: '#8B949E' }}>· {platform}</span>
+                </span>
+                {srcLoggedIn ? (
+                  <span style={{ ...v2cStyles.subRow, gap: 6 }}>
+                    <span style={{ ...v2cStyles.dot, ...v2cStyles.dotGreen }} />
+                    <span style={{ fontSize: 12, color: '#3FB950' }}>已登录</span>
+                  </span>
+                ) : (
+                  <span style={{ fontSize: 12, color: '#8B949E' }}>未登录</span>
+                )}
+              </div>
+
+              {srcLoggedIn && (
+                <div style={{ ...v2cStyles.subRow, justifyContent: 'space-between', marginBottom: 10, minWidth: 0 }}>
+                  <span style={v2cStyles.subName} title={platformAccount.user}>{platformAccount.user}</span>
+                  <button type="button" className="v2c-link" onClick={switchAccount}>切换账号</button>
+                </div>
+              )}
+
+              {/* 已登录时收起输入区，避免与上方身份行重复；点「切换账号」再展开 */}
+              {!srcLoggedIn && (
+                <>
+                  <div style={v2cStyles.field}>
+                    <div style={v2cStyles.formLabel}>账号</div>
+                    <input className="v2c-input" type="text" value={srcAccount}
+                      onChange={(e) => setSrcAccount(e.target.value)}
+                      placeholder={'请输入' + platform + '账号'} aria-label="来源平台账号" />
+                  </div>
+                  <div style={v2cStyles.field}>
+                    <div style={v2cStyles.formLabel}>密码</div>
+                    <input className="v2c-input" type="password" value={srcPassword}
+                      onChange={(e) => setSrcPassword(e.target.value)}
+                      placeholder="请输入密码" aria-label="来源平台密码" />
+                  </div>
+                  <label style={v2cStyles.checkLine}>
+                    <input className="v2c-check" type="checkbox" checked={srcRemember}
+                      onChange={(e) => setSrcRemember(e.target.checked)} />
+                    <span>记住账号密码</span>
+                  </label>
+                  <button type="button" className="v2c-btn-primary"
+                    style={{ width: '100%', height: 34, fontSize: 14 }}
+                    onClick={handleLogin} disabled={srcLoading}>
+                    {srcLoading ? '正在加载账号…' : '登录并加载账号'}
+                  </button>
+                  {loginHint && <div style={v2cStyles.hint} role="alert">{loginHint}</div>}
+                </>
+              )}
+            </section>
+
+            {/* 筛选 */}
+            <section style={v2cStyles.card} aria-label="筛选">
+              <div style={{ ...v2cStyles.cardHead, marginBottom: 8 }}>
+                <span style={v2cStyles.cardTitle}>筛选</span>
+                <button type="button" className="v2c-link" onClick={resetFilters}>重置</button>
+              </div>
+
+              <div style={v2cStyles.searchWrap}>
+                <span style={v2cStyles.searchIcon}><IconSearch /></span>
+                <input className="v2c-input" style={v2cStyles.searchInput} type="search"
+                  value={search} onChange={(e) => setSearch(e.target.value)}
+                  placeholder="检索账套名称或 ID" aria-label="检索账套名称或 ID" />
+              </div>
+
+              <div style={v2cStyles.toggleRow}>
+                <span>仅看未导入</span>
+                <button type="button" className="v2c-switch" role="switch"
+                  aria-checked={onlyPending} aria-label="仅看未导入"
+                  onClick={() => setOnlyPending((v) => !v)}>
+                  <span style={{ ...v2cStyles.switchKnob, ...(onlyPending ? v2cStyles.switchKnobOn : {}) }} />
+                </button>
+              </div>
+
+              <div style={v2cStyles.filterField}>
+                <div style={{ ...v2cStyles.formLabel, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <span>默认准则</span>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <span style={{ ...v2cStyles.dot, ...v2cStyles.dotAccent }} />
+                    <span>影响</span>
+                    <span style={v2cStyles.countMono}>{unresolvedCount}</span>
+                    <span>个未识别账套</span>
+                  </span>
+                </div>
+                <div style={{ position: 'relative' }}>
+                  <select className="v2c-select" value={defaultStandard}
+                    onChange={(e) => applyDefaultStandard(e.target.value)} aria-label="默认准则">
+                    {STANDARD_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                  </select>
+                  <span style={v2cStyles.selectCaret}><IconCaret /></span>
+                </div>
+              </div>
+
+              <div style={v2cStyles.filterField}>
+                <div style={v2cStyles.formLabel}>纳税人类型</div>
+                <div style={{ position: 'relative' }}>
+                  <select className="v2c-select" value={taxpayer}
+                    onChange={(e) => setTaxpayer(e.target.value)} aria-label="纳税人类型">
+                    {TAX_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                  </select>
+                  <span style={v2cStyles.selectCaret}><IconCaret /></span>
+                </div>
+              </div>
+
+              <button type="button" className="v2c-btn-ghost" style={v2cStyles.reloadBtn}
+                onClick={reloadAccounts} disabled={reloading || !srcLoggedIn}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                  <IconRefresh />
+                  {reloading ? '正在重新加载…' : '重新加载账套'}
+                </span>
+              </button>
+            </section>
+          </aside>
+
+          {/* ── 右栏：账套列表 ── */}
+          <section style={v2cStyles.tablePanel} aria-label="账套列表">
+            <div style={v2cStyles.tableHead}>
+              <div style={v2cStyles.tableHeadLeft}>
+                <span style={v2cStyles.tableTitle}>账套列表</span>
+                <span style={v2cStyles.tableCount}>
+                  <span>显示</span>
+                  <span style={v2cStyles.countMono}>{visibleRows.length}</span>
+                  <span>/</span>
+                  <span style={v2cStyles.countMono}>{rows.length}</span>
+                  <span>个</span>
+                </span>
+              </div>
+              {rows.length > 0 && (
+                <span style={v2cStyles.compareTag}>
+                  <span style={{ ...v2cStyles.dot, ...v2cStyles.dotAccent }} />
+                  已与纷析云比对
+                </span>
+              )}
+            </div>
+
+            {rows.length === 0 ? (
+              <div style={v2cStyles.empty}>
+                <div style={v2cStyles.emptyMark} aria-hidden="true">
+                  <IconSearch />
+                </div>
+                <div style={v2cStyles.emptyTitle}>{emptyTitle}</div>
+                <div style={v2cStyles.emptyText}>{emptyText}</div>
+              </div>
+            ) : (
+              <div style={v2cStyles.tableWrap} className="v2c-scroll">
+                <table style={v2cStyles.table} className="v2c-tbl">
+                  <colgroup>
+                    <col style={{ width: 44 }} />
+                    <col style={{ width: 340 }} />
+                    <col style={{ width: 90 }} />
+                    <col style={{ width: 180 }} />
+                    <col style={{ width: 200 }} />
+                    <col style={{ width: 90 }} />
+                    <col />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col" style={{ ...v2cStyles.th, paddingLeft: 2 }}>
+                        <input
+                          className="v2c-check" type="checkbox" checked={allSelected}
+                          disabled={selectableIds.length === 0}
+                          ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
+                          onChange={toggleAll} aria-label="全选当前筛选下未导入的账套"
+                        />
+                      </th>
+                      <th scope="col" style={v2cStyles.th}>账套名称 / 编码</th>
+                      <th scope="col" style={v2cStyles.th}>当前期间</th>
+                      <th scope="col" style={v2cStyles.th}>会计准则</th>
+                      <th scope="col" style={v2cStyles.th}>新账套单位名称</th>
+                      <th scope="col" style={v2cStyles.th}>导入状态</th>
+                      <th scope="col" style={v2cStyles.th} aria-hidden="true" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visibleRows.map((row) => {
+                      const isImported = row.imported;
+                      const isSelected = selected.indexOf(row.id) >= 0;
+                      let statusNode = <span style={{ ...v2cStyles.statusCell, ...v2cStyles.statusIdle }}><span style={{ ...v2cStyles.dot, ...v2cStyles.dotMuted }} />等待</span>;
+                      if (row.status === 'done') {
+                        statusNode = <span style={{ ...v2cStyles.statusCell, ...v2cStyles.statusEmpty }}>—</span>;
+                      } else if (row.status === 'running') {
+                        statusNode = (
+                          <span style={{ ...v2cStyles.statusCell, ...v2cStyles.statusRunning }}>
+                            <span className="v2c-pulse" style={{ ...v2cStyles.dot, ...v2cStyles.dotAccent }} />
+                            导入中…
+                          </span>
+                        );
+                      } else if (row.status === 'success') {
+                        statusNode = (
+                          <span style={{ ...v2cStyles.statusCell, ...v2cStyles.statusSuccess }}>
+                            <span style={v2cStyles.statusIcon}><IconCheck color="#3FB950" /></span>成功
+                          </span>
+                        );
+                      } else if (row.status === 'fail') {
+                        statusNode = (
+                          <span style={{ ...v2cStyles.statusCell, ...v2cStyles.statusFail }}>
+                            <span style={v2cStyles.statusIcon}><IconCross color="#F85149" /></span>失败
+                          </span>
+                        );
+                      }
+                      return (
+                        <tr key={row.id} className={'v2c-row' + (isSelected ? ' v2c-row-sel' : '')} style={v2cStyles.tr}>
+                          <td style={{ ...v2cStyles.td, paddingLeft: 2 }}>
+                            <input
+                              className="v2c-check" type="checkbox" checked={isSelected}
+                              disabled={isImported} onChange={() => toggleRow(row.id)}
+                              aria-label={'选择 ' + row.name}
+                              title={isImported ? '已导入，无需重复导入' : undefined}
+                            />
+                          </td>
+                          <td style={v2cStyles.td}>
+                            <div style={v2cStyles.nameWrap}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                                <div style={v2cStyles.nameText} title={row.name}>{row.name}</div>
+                                {isImported ? (
+                                  <span style={{ ...v2cStyles.tag, ...v2cStyles.tagOk, flexShrink: 0 }}>
+                                    <span style={{ ...v2cStyles.dot, ...v2cStyles.dotGreen }} />已导入
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div style={v2cStyles.codeText}>{row.code}</div>
+                            </div>
+                          </td>
+                          <td style={{ ...v2cStyles.td, paddingRight: 12 }}>
+                            <span style={v2cStyles.periodText}>{row.period}</span>
+                          </td>
+                          <td style={v2cStyles.td}>
+                            <div style={v2cStyles.inlineField}>
+                              <span style={v2cStyles.selectShell}>
+                                <select className="v2c-select v2c-select-sm" style={{ width: '100%' }}
+                                  value={row.standard}
+                                  onChange={(e) => setRowStandard(row.id, e.target.value)}
+                                  aria-label={row.name + ' 会计准则'}>
+                                  {STANDARD_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                                </select>
+                                <span style={v2cStyles.selectCaret}><IconCaret /></span>
+                              </span>
+                              <span style={v2cStyles.manualSlot}>
+                                {row.manual ? (
+                                  <span style={v2cStyles.manualDot} role="img" aria-label="手动指定" title="手动指定，不再跟随默认准则" />
+                                ) : null}
+                              </span>
+                            </div>
+                          </td>
+                          <td style={v2cStyles.td}>
+                            <div style={v2cStyles.unitWrap}>
+                              <input
+                                className="v2c-input" style={{ ...v2cStyles.unitInput, ...(row.status === 'fail' ? v2cStyles.unitInputError : {}) }}
+                                type="text" value={row.unit} title={row.unit}
+                                onChange={(e) => setRowUnit(row.id, e.target.value)}
+                                placeholder="请输入新账套单位名称"
+                                aria-label={row.name + ' 新账套单位名称'}
+                              />
+                            </div>
+                          </td>
+                          <td style={v2cStyles.td}>{statusNode}</td>
+                          <td style={v2cStyles.td} aria-hidden="true" />
+                        </tr>
+                      );
+                    })}
+                    {visibleRows.length === 0 && (
+                      <tr>
+                        <td colSpan={8} style={{ padding: 0, borderBottom: 'none' }}>
+                          <div style={{ ...v2cStyles.empty, padding: '56px 24px' }}>
+                            <div style={v2cStyles.emptyMark} aria-hidden="true"><IconSearch /></div>
+                            <div style={v2cStyles.emptyTitle}>{emptyTitle}</div>
+                            <div style={v2cStyles.emptyText}>{emptyText}</div>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      </main>
+
+      {/* ══ 底部操作条 56 ══ */}
+      <footer style={v2cStyles.footer}>
+        <div style={v2cStyles.footerInner}>
+          <div style={v2cStyles.selGroup}>
+            <span style={v2cStyles.selLabel}>已选</span>
+            <span style={v2cStyles.selCount}>{selected.length}</span>
+            <span style={v2cStyles.selUnit}>个账套</span>
+            <span style={v2cStyles.footerDivider} aria-hidden="true">·</span>
+            <span style={v2cStyles.selHint}>已导入的账套默认不勾选，不参与本次导入</span>
+          </div>
+          <div style={v2cStyles.progressGroup}>
+            <span style={v2cStyles.progressText}>
+              <span>进度</span>
+              <span style={v2cStyles.monoStrong}>{done}/{total}</span>
+              <span>· 成功</span>
+              <span style={v2cStyles.monoOk}>{success}</span>
+              <span>· 失败</span>
+              <span style={v2cStyles.monoBad}>{fail}</span>
+            </span>
+            <div style={v2cStyles.progressTrack} aria-hidden="true">
+              <div style={{ ...v2cStyles.progressFill, width: (total ? (done / total) * 100 : 0) + '%' }} />
+            </div>
+            <button type="button" className="v2c-btn-primary" style={v2cStyles.importBtn}
+              disabled={selected.length === 0 || importing} onClick={startImport}>
+              {importing ? '导入中…' : '开始批量导入'}
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      {/* ══ 完成提示 ══ */}
+      {toast && (
+        <div style={v2cStyles.toast} role="status" aria-live="polite">
+          <span style={{ ...v2cStyles.statusIcon, marginTop: 1 }}><IconCheck color="#3FB950" /></span>
+          <span style={v2cStyles.toastText}>
+            批量导入完成：成功 {toast.success} · 失败 {toast.fail}
+          </span>
+          <button type="button" style={v2cStyles.toastClose} onClick={() => setToast(null)} aria-label="关闭提示">×</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<V2cApp />);
+</script>
+</body>
+</html>

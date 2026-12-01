@@ -101,7 +101,7 @@ def main() -> int:
         return 0
 
     try:
-        webview.create_window(WINDOW_TITLE, url, width=1120, height=800, min_size=(900, 620))
+        webview.create_window(WINDOW_TITLE, url, width=1360, height=860, min_size=(960, 660))
         webview.start()
     except Exception as exc:  # noqa: BLE001 - 缺 WebView2/.NET 时退回系统浏览器
         print(f"原生窗口不可用（{type(exc).__name__}: {exc}），改用系统浏览器：{url}")

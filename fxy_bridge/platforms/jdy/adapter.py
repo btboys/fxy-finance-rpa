@@ -27,6 +27,18 @@ def _rows(data: Any) -> list:
     return []
 
 
+def _ym(year: Any, month: Any) -> str | None:
+    """年 + 月份序号 -> YYYYMM；缺失时退回 None。"""
+    try:
+        y = int(str(year))
+        m = int(str(month))
+    except (TypeError, ValueError):
+        return None
+    if not (1900 < y < 2200 and 1 <= m <= 12):
+        return None
+    return f"{y}{m:02d}"
+
+
 def _count(value: Any) -> int:
     if isinstance(value, list):
         return len(value)
@@ -159,7 +171,8 @@ class JdyAdapter(PlatformAdapter):
                     "name": row.get("name"),
                     "year": row.get("currentYear"),
                     "period": row.get("currentPeriod"),
-                    "currentPeriod": row.get("currentPeriod"),
+                    # 精斗云 currentYear=年、currentPeriod=月份序号，拼成 202412 便于展示
+                    "currentPeriod": _ym(row.get("currentYear"), row.get("currentPeriod")),
                     "modifyName": row.get("modifyName"),
                     "modifyTime": row.get("modifyTime"),
                     "standard": detect_standard([], [], row),
