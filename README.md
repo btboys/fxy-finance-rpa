@@ -25,7 +25,16 @@ tests/               # 全链路自检（假纷析云服务端 + 替身适配器
 packaging/           # macOS / Windows 打包脚本与 Inno Setup
 ```
 
-## 安装
+## 下载安装（普通用户）
+
+到 [Releases](https://github.com/btboys/fxy-finance-rpa/releases) 下载最新版本：
+
+- macOS（Apple Silicon）：`FxyBridge-<ver>-macos-arm64.dmg` / `.zip`，拖到「应用程序」即可；
+- Windows：`FxyBridge-Setup-<ver>.exe`（安装版）或 `FxyBridge.exe`（免安装单文件）。
+
+未签名应用首次打开会被系统拦截，放行方式见下方「桌面客户端 → 分发注意」。
+
+## 从源码安装
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
