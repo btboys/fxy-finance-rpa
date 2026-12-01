@@ -53,7 +53,7 @@ Infrastructure   fxy_bridge/platforms/jdy/*（精斗云 HTTP 客户端/清洗）
 3. 完成——无需改动路由/编排/前端：
    - `GET /api/platforms` 自动出现平台卡片；
    - `POST /api/platforms/<id>/login`、`GET .../accounts`、`POST /api/import {"platform":"<id>",...}` 自动可用；
-   - 前端 ImportFlow 按 `loginFields` 渲染登录表单。
+   - 前端入口页自动出现该平台卡片，工作台按 `loginFields` 渲染登录表单。
 4. 参考 `tests/test_platform_registry.py`：注册假平台即可跑通全链路自检。
 
 未接入的平台不展示卡片；前端首页只列出 registry 中已注册的适配器。

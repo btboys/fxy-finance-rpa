@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Modal, message } from "antd";
+import { Checkbox, Modal, message } from "antd";
 import { api } from "./api.js";
 import { renderNotes } from "./markdown.js";
 
@@ -34,7 +34,7 @@ function fmtDate(iso) {
  * 检查最新发行 → 有新版且允许安装时后台下载（POST /api/update/download，轮询
  * GET /api/update/status）→ 用户确认后 POST /api/update/apply 重启安装。
  */
-export default function UpdateCenter() {
+export default function UpdateCenter({ disabled = false }) {
   const [info, setInfo] = useState(null);
   const [open, setOpen] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -189,8 +189,9 @@ export default function UpdateCenter() {
       <button
         type="button"
         className={`ver-chip${hasNew ? " ver-chip--new" : ""}`}
-        onClick={() => setOpen(true)}
-        title={hasNew ? `有新版本 v${latest.version}` : "版本与更新"}
+        onClick={() => !disabled && setOpen(true)}
+        disabled={disabled}
+        title={disabled ? "导入过程中不可操作" : hasNew ? `有新版本 v${latest.version}` : "版本与更新"}
       >
         <span className="num">v{current || "—"}</span>
         {hasNew ? <span className="ver-chip__dot" aria-hidden="true" /> : null}
@@ -278,14 +279,9 @@ export default function UpdateCenter() {
           ) : null}
 
           <div className="ver__actions">
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={auto}
-                onChange={(e) => toggleAuto(e.target.checked)}
-              />
+            <Checkbox checked={auto} onChange={(e) => toggleAuto(e.target.checked)}>
               自动更新（发现新版本自动下载）
-            </label>
+            </Checkbox>
             <span className="topbar__spacer" />
             {assetUrl ? (
               <a className="btn btn--ghost" href={assetUrl} target="_blank" rel="noreferrer">

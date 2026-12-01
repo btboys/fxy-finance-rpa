@@ -149,7 +149,155 @@ select:focus-visible {
   flex: 1;
 }
 
-.topbar__chip {
+/* ---------- 入口页：来源平台列表 ---------- */
+
+.home {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.home__inner {
+  padding: 20px 28px 24px;
+}
+
+.plist {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: #fff;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.plist__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 14px 18px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.plist__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.plist__count {
+  font-size: 12.5px;
+  color: var(--sub);
+}
+
+.plist__empty {
+  margin: 0;
+  padding: 18px;
+  font-size: 13px;
+  color: var(--sub);
+}
+
+.plist__foot {
+  margin: auto 0 0;
+  padding: 11px 18px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--sub);
+}
+
+.prow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 92px;
+  padding: 16px 18px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  transition: background 0.12s;
+}
+
+.prow:first-of-type {
+  border-top: 0;
+}
+
+.prow:hover {
+  background: var(--panel);
+}
+
+.prow__mark {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.prow__body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.prow__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.prow__name {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+  white-space: nowrap;
+}
+
+.prow__last {
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--sub);
+  white-space: nowrap;
+}
+
+.prow__sub {
+  font-size: 12.5px;
+  color: var(--sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prow__sub--on {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* ---------- 顶栏：纷析云登录（未登录点开弹窗，已登录浮动出信息面板） ---------- */
+
+.auth-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.topbar__auth {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -158,93 +306,164 @@ select:focus-visible {
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--panel);
-  font-size: 12.5px;
   color: var(--sub);
+  font-size: 12.5px;
   white-space: nowrap;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
 }
 
-.topbar__chip b {
+.topbar__auth:hover:not(:disabled) {
+  border-color: var(--brand);
   color: var(--ink);
-  font-weight: 600;
 }
 
-/* ---------- 步骤条（排印式：编号 + 文字 + 细线 + 完成勾） ---------- */
-
-.steps {
-  flex-shrink: 0;
-  height: 52px;
-  border-bottom: 1px solid var(--line);
+.topbar__auth:disabled,
+.ver-chip:disabled {
+  color: #b0b9c6;
+  cursor: not-allowed;
+  background: var(--panel);
 }
 
-.steps__row {
-  display: flex;
-  align-items: center;
-  height: 52px;
-  width: 100%;
+.topbar__auth--on {
+  background: #fff;
+  color: var(--ink);
 }
 
-.steps__item {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 10px;
+.auth-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--line-strong);
   flex: none;
 }
 
-.steps__no {
+.auth-dot--on {
+  background: var(--green);
+}
+
+.auth-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: 300px;
+  padding: 12px 14px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(10, 37, 64, 0.14);
+}
+
+/* 覆盖鼠标从按钮移到面板这段空隙 */
+.auth-pop::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -6px;
+  height: 6px;
+}
+
+.auth-pop__row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.auth-pop__row > span {
+  flex: none;
+  width: 44px;
+  font-size: 12.5px;
+  color: var(--sub);
+}
+
+.auth-pop__row b {
+  min-width: 0;
   font-size: 13px;
-  font-weight: 500;
-  color: var(--sub);
-  letter-spacing: 0.08em;
-  font-variant-numeric: tabular-nums;
-}
-
-.steps__label {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--sub);
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 1.3;
 }
 
-.steps__tick {
-  font-size: 12px;
-  color: var(--sub);
-  line-height: 1;
+.auth-pop__url {
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
-.steps__item--current .steps__no,
-.steps__item--current .steps__label {
+.auth-pop__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+/* 登录弹窗 */
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 6px;
+}
+
+.auth-form__row {
+  display: flex;
+  gap: 10px;
+}
+
+.auth-form__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+/* ---------- 工作台顶栏：当前位置 ---------- */
+
+.crumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.crumb__back {
+  border: none;
+  background: none;
+  padding: 4px 0;
+  font-size: 12.5px;
   color: var(--brand);
 }
 
-.steps__item--current .steps__label {
-  font-weight: 600;
+.crumb__back:hover:not(:disabled) {
+  text-decoration: underline;
 }
 
-.steps__item--done .steps__no,
-.steps__item--done .steps__label {
+.crumb__back:disabled {
+  color: var(--line-strong);
+  cursor: not-allowed;
+}
+
+.crumb__sep {
+  color: var(--line-strong);
+}
+
+.crumb__cur {
+  font-weight: 600;
   color: var(--ink);
 }
 
-.steps__rule {
-  flex: 1;
-  height: 1px;
-  background: var(--line);
-  margin: 0 22px;
-  min-width: 24px;
-}
-
-/* ---------- 两个登录面板 ---------- */
+/* ---------- 配置面板 ---------- */
 
 .config {
   flex-shrink: 0;
   padding: 14px 0 12px;
-}
-
-.config__row {
-  display: flex;
-  align-items: stretch;
-  gap: 12px;
 }
 
 .panel {
@@ -259,11 +478,37 @@ select:focus-visible {
   gap: 6px;
 }
 
-.panel__head {
+/* 工作台的来源平台登录条：一行放下身份、企业切换与登录表单 */
+.panel--bar {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 58px;
+  padding: 12px 16px;
+}
+
+.panel__left {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 22px;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.panel__right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.panel__in {
+  width: 208px;
+}
+
+.panel__in--pwd {
+  width: 172px;
 }
 
 .panel__title {
@@ -314,30 +559,6 @@ select:focus-visible {
   white-space: nowrap;
 }
 
-.select--inline {
-  width: auto;
-  min-width: 150px;
-  max-width: 300px;
-  height: 26px;
-  padding: 0 24px 0 8px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink);
-  background-position: right 7px center;
-}
-
-.select--inline:disabled {
-  background-color: var(--panel);
-  color: var(--sub);
-}
-
-.panel__fields {
-  display: flex;
-  gap: 10px;
-  align-items: flex-end;
-  margin-top: auto;
-}
-
 .field {
   display: flex;
   flex-direction: column;
@@ -358,51 +579,6 @@ select:focus-visible {
   font-size: 12px;
   color: var(--sub);
   letter-spacing: 0.2px;
-}
-
-.input {
-  height: 32px;
-  width: 100%;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: #fff;
-  font-size: 13.5px;
-  color: var(--ink);
-}
-
-.input::placeholder {
-  color: #9aa5b4;
-}
-
-.input:focus {
-  border-color: var(--brand);
-  box-shadow: 0 0 0 3px rgba(10, 108, 255, 0.12);
-}
-
-.input:disabled {
-  background: var(--panel);
-  color: var(--sub);
-}
-
-.select {
-  height: 32px;
-  width: 100%;
-  padding: 0 26px 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: #fff
-    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><path d='M1 1l4 4 4-4' stroke='%23697386' stroke-width='1.4' fill='none' stroke-linecap='round'/></svg>")
-    no-repeat right 10px center;
-  font-size: 13.5px;
-  color: var(--ink);
-  appearance: none;
-  text-overflow: ellipsis;
-}
-
-.select:focus {
-  border-color: var(--brand);
-  box-shadow: 0 0 0 3px rgba(10, 108, 255, 0.12);
 }
 
 /* ---------- 按钮 ---------- */
@@ -461,28 +637,13 @@ select:focus-visible {
   font-size: 12.5px;
 }
 
-.btn--link:hover {
+.btn--link:hover:not(:disabled) {
   text-decoration: underline;
 }
 
-/* 记住账号密码 */
-.check {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--sub);
-  cursor: pointer;
-  user-select: none;
-  white-space: nowrap;
-}
-
-.check input {
-  width: 15px;
-  height: 15px;
-  accent-color: var(--brand);
-  cursor: pointer;
-  margin: 0;
+.btn--link:disabled {
+  color: #b0b9c6;
+  cursor: not-allowed;
 }
 
 /* 平台切换 tab */
@@ -566,14 +727,6 @@ select:focus-visible {
 
 /* ---------- 扫码登录 ---------- */
 
-.login-alt {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 2px;
-}
-
 .qr-login {
   display: flex;
   flex-direction: column;
@@ -628,7 +781,7 @@ select:focus-visible {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 0 auto 12px;
+  margin: 0 0 12px;
   padding: 8px 12px;
   border: 1px solid #f0d8d8;
   border-radius: var(--r);
@@ -775,20 +928,6 @@ select:focus-visible {
   width: 200px;
 }
 
-.search__icon {
-  position: absolute;
-  left: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--sub);
-  pointer-events: none;
-  display: flex;
-}
-
-.search .input {
-  padding-left: 30px;
-}
-
 .toolbar__label {
   font-size: 12.5px;
   color: var(--sub);
@@ -798,7 +937,31 @@ select:focus-visible {
 
 .toolbar__select {
   flex: none;
-  width: 148px;
+  width: 168px;
+}
+
+/* antd 控件：表格/登录条里铺满单元格 */
+.cell-select {
+  width: 100%;
+}
+
+/* 表格里已导入行的禁用控件保持白底灰字，避免整张表发灰 */
+.table .ant-input[disabled],
+.table .ant-select-disabled .ant-select-selector {
+  background: #fff;
+}
+
+.table .ant-select-disabled .ant-select-selection-item {
+  color: var(--sub);
+}
+
+.corp-select {
+  min-width: 200px;
+  max-width: 320px;
+}
+
+.corp-select .ant-select-selector {
+  font-weight: 600;
 }
 
 .toolbar__select--wide {
@@ -812,36 +975,11 @@ select:focus-visible {
   flex: none;
 }
 
-.switch {
-  position: relative;
-  width: 36px;
-  height: 20px;
-  border-radius: 999px;
-  border: none;
-  background: #cdd5e0;
-  padding: 0;
-  transition: background 0.15s;
+.toolbar__switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   flex: none;
-}
-
-.switch--on {
-  background: var(--brand);
-}
-
-.switch__knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgba(10, 37, 64, 0.2);
-  transition: transform 0.15s;
-}
-
-.switch--on .switch__knob {
-  transform: translateX(16px);
 }
 
 .toolbar__spacer {
@@ -953,19 +1091,6 @@ select:focus-visible {
 
 .table tbody tr.is-busy td {
   background: #f7faff;
-}
-
-.table__check {
-  width: 15px;
-  height: 15px;
-  accent-color: var(--brand);
-  cursor: pointer;
-  margin: 0;
-}
-
-.table__check:disabled {
-  cursor: not-allowed;
-  opacity: 0.35;
 }
 
 .cell-name {
@@ -1083,6 +1208,7 @@ select:focus-visible {
 }
 
 .progressbar {
+  display: block;
   width: 140px;
   height: 4px;
   border-radius: 2px;
@@ -1092,6 +1218,7 @@ select:focus-visible {
 }
 
 .progressbar__fill {
+  display: block;
   height: 100%;
   background: var(--brand);
   transition: width 0.25s;
@@ -1103,6 +1230,9 @@ select:focus-visible {
   .app__inner {
     padding: 0 16px;
   }
+  .home__inner {
+    padding: 24px 16px 16px;
+  }
   .topbar__tagline {
     display: none;
   }
@@ -1112,11 +1242,16 @@ select:focus-visible {
 }
 
 @media (max-width: 980px) {
-  .config__row {
-    flex-direction: column;
-  }
   .panel {
     min-height: 0;
+  }
+  .panel--bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .panel__right {
+    flex-wrap: wrap;
   }
   .toolbar {
     height: auto;

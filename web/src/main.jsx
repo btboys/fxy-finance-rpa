@@ -14,9 +14,19 @@ createRoot(document.getElementById("root")).render(
     theme={{
       token: {
         colorPrimary: "#0A6CFF",
+        colorPrimaryHover: "#095CDB",
         borderRadius: 8,
+        controlHeight: 32,
+        fontSize: 13.5,
+        colorText: "#0A2540",
+        colorTextPlaceholder: "#9AA5B4",
+        colorBorder: "#CDD5E0",
         fontFamily:
           'Inter, "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif',
+      },
+      components: {
+        // 开关沿用设计稿尺寸（36×20），antd 默认 44×22 偏大
+        Switch: { trackHeight: 20, trackMinWidth: 36, handleSize: 16 },
       },
     }}
   >

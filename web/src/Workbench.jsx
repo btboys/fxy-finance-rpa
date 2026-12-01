@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Modal, message } from "antd";
+import { Checkbox, Input, Modal, Select, Switch, message } from "antd";
 import { api } from "./api.js";
 import { BRAND } from "./brand.js";
 import UpdateCenter from "./UpdateCenter.jsx";
+import AuthControl from "./AuthControl.jsx";
+import TopBar from "./TopBar.jsx";
+import { IconSearch, Tag } from "./ui.jsx";
 
 /* ============================================================
    设计方向：理性工具（Stripe 派）
    - 唯一强调色用于主按钮 / 选中 / 进度 / 当前步骤
    - 顶部品牌区 56px + 排印式步骤条 52px
-   - 单页工作台：平台切换内嵌在登录卡，不再有独立首页
+   - 平台在入口页选定；纷析云授权在入口页做一次，各平台共用，这里不再重复
    ============================================================ */
 
 const STANDARDS = [
@@ -26,8 +29,6 @@ const VAT_TYPES = [
   ["COMMONLY", "一般纳税人"],
 ];
 
-const STEP_LABELS = ["授权纷析云账号", "登录并加载账套", "比对并导入"];
-
 /* 表格列宽（与 A 版设计稿一致，名称列已加宽以容纳 tag） */
 const COLS = [44, "auto", 112, 232, 248, 104];
 
@@ -36,48 +37,6 @@ function fmtNum(n) {
 }
 
 /* ---------------- 小组件 ---------------- */
-
-function IconSearch() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="7" cy="7" r="4.6" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function IconCheck({ size = 10 }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 12 12" fill="none" aria-hidden="true">
-      <path d="M2 6.4l2.6 2.6L10 3.4" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function Tag({ tone = "gray", dot, children, title }) {
-  return (
-    <span className={`tag tag--${tone}`} title={title}>
-      {dot ? <span className="tag__dot" /> : null}
-      {children}
-    </span>
-  );
-}
-
-function Switch({ checked, onChange, disabled, label }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      className={`switch${checked ? " switch--on" : ""}`}
-      onClick={() => !disabled && onChange(!checked)}
-    >
-      <span className="switch__knob" />
-    </button>
-  );
-}
 
 function StatusCell({ st, onFailDetail }) {
   if (!st) return <Tag tone="gray" dot>等待</Tag>;
@@ -110,16 +69,7 @@ function fmtTime(at) {
 
 /* ---------------- 主组件 ---------------- */
 
-export default function Workbench({ platforms, platform, onPlatformChange }) {
-  // 纷析云授权
-  const [fxy, setFxy] = useState(null);
-  const [fxyForm, setFxyForm] = useState({
-    baseUrl: localStorage.getItem("fxy.base") || import.meta.env.VITE_FXY_BASE_URL || "",
-    mobile: "",
-    password: "",
-    remember: true,
-  });
-
+export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
   // 来源平台登录
   const [sess, setSess] = useState(null);
   const [platForm, setPlatForm] = useState({ account: "", password: "", remember: true });
@@ -198,16 +148,6 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
   const setLoad = (k, v) => setLoading((s) => ({ ...s, [k]: v }));
   const curCorp = corps.find((c) => c.current);
   const curCorpUserId = (curCorp || {}).userId;
-
-  /* 首次进入：恢复已有授权/登录态，并自动加载账套 */
-  useEffect(() => {
-    api.fxyMe()
-      .then((me) => {
-        if (!me.authorized) return;
-        setFxy({ user: me.user, baseUrl: me.baseUrl });
-      })
-      .catch(() => {});
-  }, []);
 
   const loadAccounts = useCallback(
     async (silent) => {
@@ -329,31 +269,8 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
 
   /* ---------- 授权与登录 ---------- */
 
-  const authorizeFx = async () => {
-    const { baseUrl, mobile, password, remember } = fxyForm;
-    if (!/^https?:\/\//.test(baseUrl.trim())) return message.error("服务器地址需以 http:// 或 https:// 开头");
-    if (!mobile.trim() || !password) return message.error(`请输入${BRAND}账号和密码`);
-    setLoad("fxy", true);
-    try {
-      const d = await api.fxyLogin({ baseUrl: baseUrl.trim(), mobile: mobile.trim(), password, remember });
-      localStorage.setItem("fxy.base", d.baseUrl);
-      setFxy({ user: d.user, baseUrl: d.baseUrl });
-      message.success(`${BRAND}账号授权成功`);
-    } catch (e) {
-      message.error(e.message);
-    } finally {
-      setLoad("fxy", false);
-    }
-  };
-
-  const deauthorizeFx = () => {
-    api.fxyLogout().catch(() => {});
-    setFxy(null);
-    setFxyForm((s) => ({ ...s, password: "" }));
-  };
-
   const loginPlatform = async () => {
-    if (!fxy) return message.error(`请先授权${BRAND}账号`);
+    if (!fxy) return message.error(`请先在入口页完成${BRAND}账号授权`);
     if (!platForm.account.trim() || !platForm.password) return message.error(`请输入${platform.name}账号和密码`);
     setLoad("platform", true);
     try {
@@ -522,6 +439,9 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
         if (d && d.balanceWarning) message.warning(d.balanceWarning, 8);
         done += 1;
         setStatus((s) => ({ ...s, [a.acctId]: { state: "ok" } }));
+        // 已导入标记同步进列表：工具栏计数、名称旁 tag、勾选状态即时更新（不必等重新加载）
+        setAccounts((list) => list.map((x) => (x.acctId === a.acctId ? { ...x, imported: true } : x)));
+        setSelected((ids) => ids.filter((id) => id !== a.acctId));
         refreshFailures();
       } catch (e) {
         fail += 1;
@@ -556,287 +476,135 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
     message[fail ? "warning" : "success"](`批量导入完成：成功 ${done} · 失败 ${fail}`);
   };
 
-  /* ---------- 步骤 ---------- */
-
-  const currentStep = !fxy ? 1 : !sess || !accounts.length ? 2 : 3;
-
   /* ---------- 渲染 ---------- */
 
   const canSelectAll = selectableIds.length > 0;
 
   return (
     <div className="app">
-      {/* 顶栏 */}
-      <header className="topbar">
-        <div className="app__inner topbar__row">
-          <span className="topbar__mark">{BRAND.slice(0, 1)}</span>
-          <span className="topbar__name">{BRAND}旧账导入</span>
-          <span className="topbar__sep" />
-          <span className="topbar__tagline">从主流财务软件迁移旧账数据</span>
-          <span className="topbar__spacer" />
-          <span className="topbar__chip">
-            当前来源 <b>{platform.name}</b>
-          </span>
-          <UpdateCenter />
-        </div>
-      </header>
+      {/* 顶栏：左侧当前位置（可回入口页），右侧版本 + 共用的纷析云登录态 */}
+      <TopBar
+        left={
+          <nav className="crumb" aria-label="当前位置">
+            <button type="button" className="crumb__back" onClick={onBack} disabled={running}>平台选择</button>
+            <span className="crumb__sep" aria-hidden="true">/</span>
+            <span className="crumb__cur">{platform.name}</span>
+          </nav>
+        }
+        right={
+          <>
+            <UpdateCenter disabled={running} />
+            <AuthControl {...auth} disabled={running} />
+          </>
+        }
+      />
 
-      {/* 步骤条 */}
-      <nav className="steps" aria-label="导入步骤">
-        <div className="app__inner steps__row">
-          {STEP_LABELS.map((label, i) => {
-            const no = String(i + 1).padStart(2, "0");
-            const done = currentStep > i + 1;
-            const cur = currentStep === i + 1;
-            return (
-              <React.Fragment key={label}>
-                {i > 0 ? <span className="steps__rule" aria-hidden="true" /> : null}
-                <div className={`steps__item${cur ? " steps__item--current" : done ? " steps__item--done" : ""}`}>
-                  <span className="steps__no">{no}</span>
-                  <span className="steps__label">{label}</span>
-                  {done ? <span className="steps__tick" aria-hidden="true">✓</span> : null}
-                </div>
-              </React.Fragment>
-            );
-          })}
-        </div>
-      </nav>
-
-      {/* 两个登录面板 */}
+      {/* 来源平台登录条：纷析云授权已在入口页完成（各平台共用），这里只处理本平台账号 */}
       <div className="config">
-        <div className="app__inner config__row">
-          {/* 纷析云授权 */}
-          <section className="panel" aria-label={`${BRAND}授权`}>
-            <div className="panel__head">
-              <span className="panel__title">{BRAND}授权</span>
-              {fxy ? <Tag tone="green"><IconCheck /> 已授权</Tag> : <Tag tone="gray">待授权</Tag>}
-              <span className="topbar__spacer" />
-              {fxy ? (
-                <span className="panel__meta">
-                  <span><b>{fxy.user}</b> @ {fxy.baseUrl}</span>
-                </span>
+        <div className="app__inner">
+          <section className="panel panel--bar" aria-label={`${platform.name}登录`}>
+            <div className="panel__left">
+              <span className="panel__title">{platform.name}</span>
+              {sess ? <Tag tone="green" dot>已登录</Tag> : <Tag tone="gray" dot>未登录</Tag>}
+
+              {sess && supportsCorp ? (
+                <label className="corp-pick">
+                  <span>当前企业</span>
+                  {corps.length ? (
+                    <Select
+                      className="corp-select"
+                      size="small"
+                      value={corpPick ?? curCorpUserId}
+                      onChange={changeCorp}
+                      disabled={loading.corp || running}
+                      aria-label="切换当前企业"
+                      popupMatchSelectWidth={340}
+                      options={corps.map((c) => ({
+                        value: c.userId,
+                        label: `${c.corpName} · ${c.corpId}`,
+                      }))}
+                    />
+                  ) : (
+                    <span className="corp-pick__static" title={sess.corpName}>{sess.corpName}</span>
+                  )}
+                  {loading.corp ? (
+                    <span className="corp-pick__hint">切换中…</span>
+                  ) : corps.length > 1 ? (
+                    <span className="corp-pick__hint">共 {corps.length} 家</span>
+                  ) : null}
+                </label>
+              ) : null}
+
+              {sess && !supportsCorp ? (
+                <span className="panel__meta">当前企业 <b>{sess.corpName}</b></span>
+              ) : null}
+
+              {sess && (sess.account || platForm.account) ? (
+                <span className="panel__meta">账号 <b>{sess.account || platForm.account}</b></span>
               ) : null}
             </div>
 
-            {fxy ? (
-              <>
-                <div className="panel__meta">
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={fxyForm.remember}
-                      onChange={(e) => setFxyForm((s) => ({ ...s, remember: e.target.checked }))}
-                    />
-                    记住账号密码
-                  </label>
-                  <button type="button" className="btn btn--ghost" onClick={deauthorizeFx}>重新授权</button>
-                </div>
-                <div className="panel__fields">
-                  <div className="field field--server">
-                    <span className="field__label">服务器地址</span>
-                    <input className="input" value={fxy.baseUrl} readOnly />
-                  </div>
-                  <div className="field">
-                    <span className="field__label">账号</span>
-                    <input className="input" value={fxy.user} readOnly />
-                  </div>
-                  <div className="field">
-                    <span className="field__label">密码</span>
-                    <input className="input" type="password" value="·········" readOnly />
-                  </div>
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="panel__meta">填写服务器地址与账号完成授权</div>
-                <div className="panel__fields">
-                  <div className="field field--server">
-                    <span className="field__label">服务器地址</span>
-                    <input
-                      className="input"
-                      value={fxyForm.baseUrl}
-                      placeholder="http://localhost:9012"
-                      onChange={(e) => setFxyForm((s) => ({ ...s, baseUrl: e.target.value }))}
-                    />
-                  </div>
-                  <div className="field">
-                    <span className="field__label">账号</span>
-                    <input
-                      className="input"
-                      value={fxyForm.mobile}
-                      placeholder="手机号"
-                      onChange={(e) => setFxyForm((s) => ({ ...s, mobile: e.target.value }))}
-                    />
-                  </div>
-                  <div className="field">
-                    <span className="field__label">密码</span>
-                    <input
-                      className="input"
-                      type="password"
-                      value={fxyForm.password}
-                      placeholder="密码"
-                      onChange={(e) => setFxyForm((s) => ({ ...s, password: e.target.value }))}
-                      onKeyDown={(e) => e.key === "Enter" && authorizeFx()}
-                    />
-                  </div>
-                  <div className="field" style={{ flex: "none" }}>
-                    <span className="field__label">&nbsp;</span>
-                    <button
-                      type="button"
-                      className="btn btn--primary"
-                      onClick={authorizeFx}
-                      disabled={loading.fxy}
-                    >
-                      {loading.fxy ? "授权中…" : "授权"}
-                    </button>
-                  </div>
-                </div>
-                <label className="check" style={{ marginTop: 2 }}>
-                  <input
-                    type="checkbox"
-                    checked={fxyForm.remember}
-                    onChange={(e) => setFxyForm((s) => ({ ...s, remember: e.target.checked }))}
-                  />
-                  记住账号密码
-                </label>
-              </>
-            )}
-          </section>
-
-          {/* 来源平台登录 */}
-          <section className="panel" aria-label={`${platform.name}登录`}>
-            <div className="panel__head">
-              <span className="panel__title">来源平台登录 · {platform.name}</span>
-              <span className="topbar__spacer" />
-              <div className="tabs" role="tablist" aria-label="来源平台">
-                {platforms.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={p.id === platform.id}
-                    className={`tabs__item${p.id === platform.id ? " tabs__item--on" : ""}`}
-                    onClick={() => p.id !== platform.id && onPlatformChange(p)}
-                  >
-                    {p.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-
             {sess ? (
-              <>
-                <div className="panel__meta">
-                  <Tag tone="green"><IconCheck /> 已登录</Tag>
-                  {supportsCorp ? (
-                    <label className="corp-pick">
-                      <span>当前企业</span>
-                      {corps.length ? (
-                        <select
-                          className="select select--inline"
-                          value={corpPick ?? curCorpUserId ?? ""}
-                          onChange={(e) => changeCorp(e.target.value)}
-                          disabled={loading.corp || running}
-                          aria-label="切换当前企业"
-                          title={`${sess.corpName}${curCorp ? ` · ${curCorp.corpId}` : ""}`}
-                        >
-                          {corps.map((c) => (
-                            <option key={c.userId} value={c.userId}>
-                              {c.corpName} · {c.corpId}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <span className="corp-pick__static" title={sess.corpName}>{sess.corpName}</span>
-                      )}
-                      {loading.corp ? (
-                        <span className="corp-pick__hint">切换中…</span>
-                      ) : corps.length > 1 ? (
-                        <span className="corp-pick__hint">共 {corps.length} 家</span>
-                      ) : null}
-                    </label>
-                  ) : (
-                    <span>当前企业 <b>{sess.corpName}</b></span>
-                  )}
-                  <span className="topbar__spacer" />
-                  <button type="button" className="btn btn--link" onClick={switchAccount}>切换账号</button>
-                </div>
-                <div className="panel__fields">
-                  <div className="field">
-                    <span className="field__label">账号</span>
-                    <input className="input" value={platForm.account || sess.account || ""} readOnly />
-                  </div>
-                  <div className="field">
-                    <span className="field__label">密码</span>
-                    <input className="input" type="password" value="·········" readOnly />
-                  </div>
-                  <div className="field" style={{ flex: "none" }}>
-                    <span className="field__label">&nbsp;</span>
-                    <button
-                      type="button"
-                      className="btn btn--ghost"
-                      onClick={() => !loading.acct && loadAccounts(false)}
-                      disabled={loading.acct}
-                    >
-                      {loading.acct ? "加载中…" : "重新加载账套"}
-                    </button>
-                  </div>
-                </div>
-              </>
+              <div className="panel__right">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => !loading.acct && loadAccounts(false)}
+                  disabled={loading.acct || running}
+                >
+                  {loading.acct ? "加载中…" : "重新加载账套"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--link"
+                  onClick={switchAccount}
+                  disabled={running}
+                >
+                  切换账号
+                </button>
+              </div>
+            ) : fxy ? (
+              <div className="panel__right">
+                <Input
+                  className="panel__in"
+                  value={platForm.account}
+                  placeholder={`${platform.name}账号`}
+                  aria-label={`${platform.name}账号`}
+                  onChange={(e) => setPlatForm((s) => ({ ...s, account: e.target.value }))}
+                />
+                <Input.Password
+                  className="panel__in panel__in--pwd"
+                  value={platForm.password}
+                  placeholder="密码"
+                  aria-label="密码"
+                  onChange={(e) => setPlatForm((s) => ({ ...s, password: e.target.value }))}
+                  onKeyDown={(e) => e.key === "Enter" && loginPlatform()}
+                />
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={loginPlatform}
+                  disabled={loading.platform}
+                >
+                  {loading.platform ? "登录中…" : "登录并加载账套"}
+                </button>
+                <Checkbox
+                  checked={platForm.remember}
+                  onChange={(e) => setPlatForm((s) => ({ ...s, remember: e.target.checked }))}
+                >
+                  记住账号密码
+                </Checkbox>
+                {(platform.supports || []).includes("qr") ? (
+                  <button type="button" className="btn btn--link" onClick={startQrLogin}>
+                    微信扫码登录
+                  </button>
+                ) : null}
+              </div>
             ) : (
-              <>
-                <div className="panel__meta">
-                  {fxy ? "填写账号密码后登录，登录成功将自动加载账套" : `请先完成${BRAND}授权`}
-                </div>
-                <div className="panel__fields">
-                  <div className="field">
-                    <span className="field__label">账号</span>
-                    <input
-                      className="input"
-                      value={platForm.account}
-                      placeholder={`${platform.name}账号`}
-                      onChange={(e) => setPlatForm((s) => ({ ...s, account: e.target.value }))}
-                    />
-                  </div>
-                  <div className="field">
-                    <span className="field__label">密码</span>
-                    <input
-                      className="input"
-                      type="password"
-                      value={platForm.password}
-                      placeholder="密码"
-                      onChange={(e) => setPlatForm((s) => ({ ...s, password: e.target.value }))}
-                      onKeyDown={(e) => e.key === "Enter" && loginPlatform()}
-                    />
-                  </div>
-                  <div className="field" style={{ flex: "none" }}>
-                    <span className="field__label">&nbsp;</span>
-                    <button
-                      type="button"
-                      className="btn btn--primary"
-                      onClick={loginPlatform}
-                      disabled={loading.platform || !fxy}
-                    >
-                      {loading.platform ? "登录中…" : "登录并加载账套"}
-                    </button>
-                  </div>
-                </div>
-                <div className="login-alt">
-                  <label className="check" style={{ marginTop: 2 }}>
-                    <input
-                      type="checkbox"
-                      checked={platForm.remember}
-                      onChange={(e) => setPlatForm((s) => ({ ...s, remember: e.target.checked }))}
-                    />
-                    记住账号密码
-                  </label>
-                  {(platform.supports || []).includes("qr") ? (
-                    <button type="button" className="btn btn--link" onClick={startQrLogin} disabled={!fxy}>
-                      微信扫码登录
-                    </button>
-                  ) : null}
-                </div>
-              </>
+              <div className="panel__right">
+                <span className="panel__meta">尚未登录{BRAND}账号</span>
+                <button type="button" className="btn btn--ghost" onClick={onOpenAuth}>登录{BRAND}</button>
+              </div>
             )}
           </section>
         </div>
@@ -845,11 +613,11 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
       {/* 工具栏 */}
       <div className="app__inner toolbar">
         <div className="search">
-          <span className="search__icon"><IconSearch /></span>
-          <input
-            className="input"
+          <Input
             value={keyword}
             placeholder="检索账套名称或 ID"
+            prefix={<IconSearch />}
+            allowClear
             onChange={(e) => setKeyword(e.target.value)}
             disabled={running}
           />
@@ -860,42 +628,36 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
             checked={onlyPending}
             onChange={setOnlyPending}
             disabled={running}
-            label="仅看未导入"
+            aria-label="仅看未导入"
           />
           <span className="toolbar__label">仅看未导入</span>
         </div>
 
         <span className="toolbar__label">默认准则</span>
-        <select
-          className="select toolbar__select toolbar__select--wide"
+        <Select
+          className="toolbar__select toolbar__select--wide"
           value={std}
-          onChange={(e) => {
-            const v = e.target.value;
+          onChange={(v) => {
             setStd(v);
             setRowStd((s) =>
               Object.fromEntries(Object.entries(s).map(([k, old]) => [k, stdAuto[k] === false ? old : v]))
             );
           }}
+          options={STANDARDS.map(([value, label]) => ({ value, label }))}
           disabled={running}
           aria-label="默认准则"
-        >
-          {STANDARDS.map(([v, l]) => (
-            <option key={v} value={v}>{l}</option>
-          ))}
-        </select>
+          popupMatchSelectWidth={280}
+        />
 
         <span className="toolbar__label">纳税人类型</span>
-        <select
-          className="select toolbar__select"
+        <Select
+          className="toolbar__select"
           value={vat}
-          onChange={(e) => setVat(e.target.value)}
+          onChange={setVat}
+          options={VAT_TYPES.map(([value, label]) => ({ value, label }))}
           disabled={running}
           aria-label="纳税人类型"
-        >
-          {VAT_TYPES.map(([v, l]) => (
-            <option key={v} value={v}>{l}</option>
-          ))}
-        </select>
+        />
 
         <span className="toolbar__spacer" />
 
@@ -909,35 +671,43 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
 
       {/* 导入问题记录：常驻可复查（不随 toast 消失） */}
       {failures.length > 0 ? (
-        <div className="app__inner failbar" role="status">
-          <span className="failbar__dot" aria-hidden="true" />
-          <span className="failbar__text">
-            导入失败 <b>{failures.length}</b> 个账套
-            {failures[0] && failures[0].at ? <span className="failbar__time">· 最近 {fmtTime(failures[0].at)}</span> : null}
-          </span>
-          <span className="topbar__spacer" />
-          <button type="button" className="btn btn--link" onClick={() => setFailOpen(true)}>
-            查看失败详情
-          </button>
-          <button type="button" className="btn btn--link btn--muted" onClick={() => clearIssues("failure")}>
-            清空记录
-          </button>
+        <div className="app__inner">
+          <div className="failbar" role="status">
+            <span className="failbar__dot" aria-hidden="true" />
+            <span className="failbar__text">
+              导入失败 <b>{failures.length}</b> 个账套
+              {failures[0] && failures[0].at ? (
+                <span className="failbar__time">· 最近 {fmtTime(failures[0].at)}</span>
+              ) : null}
+            </span>
+            <span className="topbar__spacer" />
+            <button type="button" className="btn btn--link" onClick={() => setFailOpen(true)}>
+              查看失败详情
+            </button>
+            <button type="button" className="btn btn--link btn--muted" onClick={() => clearIssues("failure")}>
+              清空记录
+            </button>
+          </div>
         </div>
       ) : null}
       {warnings.length > 0 ? (
-        <div className="app__inner failbar failbar--warn" role="status">
-          <span className="failbar__dot" aria-hidden="true" />
-          <span className="failbar__text">
-            导入告警 <b>{warnings.length}</b> 个账套
-            {warnings[0] && warnings[0].at ? <span className="failbar__time">· 最近 {fmtTime(warnings[0].at)}</span> : null}
-          </span>
-          <span className="topbar__spacer" />
-          <button type="button" className="btn btn--link" onClick={() => setFailOpen(true)}>
-            查看告警详情
-          </button>
-          <button type="button" className="btn btn--link btn--muted" onClick={() => clearIssues("warning")}>
-            清空记录
-          </button>
+        <div className="app__inner">
+          <div className="failbar failbar--warn" role="status">
+            <span className="failbar__dot" aria-hidden="true" />
+            <span className="failbar__text">
+              导入告警 <b>{warnings.length}</b> 个账套
+              {warnings[0] && warnings[0].at ? (
+                <span className="failbar__time">· 最近 {fmtTime(warnings[0].at)}</span>
+              ) : null}
+            </span>
+            <span className="topbar__spacer" />
+            <button type="button" className="btn btn--link" onClick={() => setFailOpen(true)}>
+              查看告警详情
+            </button>
+            <button type="button" className="btn btn--link btn--muted" onClick={() => clearIssues("warning")}>
+              清空记录
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -956,7 +726,7 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
                     : accounts.length === 0
                       ? sess
                         ? "正在加载，或点击「重新加载账套」"
-                        : "完成上方两步授权与登录后自动加载"
+                        : `登录${platform.name}账号后自动加载账套`
                       : "试试更换检索关键词，或关闭「仅看未导入」"}
                 </div>
                 {acctNotice ? (
@@ -990,14 +760,10 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
               <thead>
                 <tr>
                   <th scope="col" style={{ paddingLeft: 14 }}>
-                    <input
-                      type="checkbox"
-                      className="table__check"
+                    <Checkbox
                       checked={allSelected}
+                      indeterminate={someSelected}
                       disabled={!canSelectAll || running}
-                      ref={(el) => {
-                        if (el) el.indeterminate = someSelected;
-                      }}
                       onChange={toggleAll}
                       aria-label="全选当前筛选下未导入的账套"
                     />
@@ -1022,9 +788,7 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
                         className={`${checked ? "is-selected" : ""}${busy ? " is-busy" : ""}`.trim()}
                       >
                         <td style={{ paddingLeft: 14 }}>
-                          <input
-                            type="checkbox"
-                            className="table__check"
+                          <Checkbox
                             checked={checked}
                             disabled={r.imported || running}
                             onChange={() => toggleRow(id)}
@@ -1046,24 +810,20 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
                         </td>
                         <td>
                           <div className="cell-rule">
-                            <select
-                              className="select"
+                            <Select
+                              className="cell-select"
                               value={rowStd[id] || std}
-                              onChange={(e) => changeRule(id, e.target.value)}
+                              onChange={(v) => changeRule(id, v)}
                               disabled={running || r.imported}
                               aria-label={`会计准则 · ${r.name}`}
-                              title={STANDARDS.find(([v]) => v === (rowStd[id] || std))?.[1]}
-                            >
-                              {STANDARDS.map(([v, l]) => (
-                                <option key={v} value={v}>{l}</option>
-                              ))}
-                            </select>
+                              popupMatchSelectWidth={280}
+                              options={STANDARDS.map(([value, label]) => ({ value, label }))}
+                            />
                             {manual ? <span className="cell-rule__hint cell-rule__hint--manual">手动指定</span> : null}
                           </div>
                         </td>
                         <td>
-                          <input
-                            className="input"
+                          <Input
                             value={names[id] != null ? names[id] : r.name || ""}
                             onChange={(e) => changeName(id, e.target.value)}
                             disabled={running || r.imported}
@@ -1072,7 +832,7 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
                           />
                         </td>
                         <td>
-                          {r.imported ? (
+                          {r.imported && !st ? (
                             <Tag tone="gray">不参与</Tag>
                           ) : (
                             <StatusCell st={st} onFailDetail={() => setFailOpen(true)} />
