@@ -1,0 +1,134 @@
+"""柠檬云原始数据 -> 纷析云导入 DTO 的客户端清洗模块。
+
+字段口径与精斗云一致（服务端 /sync/jdy/push 平台无关，收清洗后数据建账导入）：
+    科目：code/name/type/balanceDirection/auxiliaryAccounting/currencyAccounting/adjustments
+    凭证：每分录一行 voucherNumber/date/digest/subjectTitle/makingPeople/auditor/debitAmount/creditAmount
+
+服务端类别归一（SyncJdyService.jdyType）：流动资产/非流动资产->资产，流动负债/非流动负债->负债，
+所有者权益->权益，成本->成本，其余->损益。故 type 输出 JDY 同词汇；共同/净资产等非小企业准则
+类别会被服务端归入损益（已知限制，见 docs/platforms/nmy.md）。
+辅助核算/外币服务端按 "/" 分割（AbsImportService.getCategory/getCurrency）。
+"""
+
+from __future__ import annotations
+
+import re
+
+# 柠檬云科目类别枚举（前端 Zn）：1资产 2负债 3共同 4权益 5成本 6损益 7净资产 8收入 9支出 10拨付
+ASUB_TYPE_NAMES = {
+    1: "流动资产",
+    2: "流动负债",
+    3: "共同",
+    4: "所有者权益",
+    5: "成本",
+    6: "损益",
+    7: "净资产",
+    8: "收入",
+    9: "支出",
+    10: "拨付",
+}
+
+# 柠檬云会计准则枚举（前端 wa）-> 纷析云 AccountStandard 枚举名
+STANDARD_MAP = {
+    1: "SMALL_BUSINESS",       # 小企业会计准则
+    3: "NONGOVERNMENTAL",      # 民间非营利组织会计制度（2004）
+    9: "NONGOVERNMENTAL",      # 民间非营利组织会计制度（2026）
+    4: "FARMER",               # 农民专业合作社财务会计制度
+    5: "FARMER",               # 农民专业合作社财务会计制度（2023）
+    6: "TRADE_UNION",          # 工会会计制度
+    # 2 企业会计准则按 subAccountingStandard 细分；7 农村集体经济组织无对应枚举，回退默认
+}
+
+_DIRECTION = {1: "借", 2: "贷"}
+
+
+def map_standard(account_standard: int | str | None, sub_standard: int | str | None = None) -> str | None:
+    """柠檬云准则枚举 -> 纷析云枚举名；识别不出返回 None 由调用方回退。"""
+    try:
+        std = int(account_standard)
+    except (TypeError, ValueError):
+        return None
+    if std == 2:
+        try:
+            sub = int(sub_standard)
+        except (TypeError, ValueError):
+            sub = 0
+        return {1: "BUSINESS20191", 2: "BUSINESS20192"}.get(sub, "BUSINESS")
+    return STANDARD_MAP.get(std)
+
+
+def _join_names(text: str) -> str:
+    """辅助核算类别名归一为 "/" 分割（服务端口径）。"""
+    parts = [p.strip() for p in re.split(r"[,，、;；/]", str(text or "")) if p.strip()]
+    return "/".join(dict.fromkeys(parts))
+
+
+def clean_subjects(rows: list[dict]) -> list[dict]:
+    """柠檬云科目行 -> 导入科目字段。"""
+    out = []
+    for row in rows:
+        vo = {
+            "code": str(row.get("asubCode") or "").strip(),
+            "name": str(row.get("asubName") or "").strip(),
+            "type": ASUB_TYPE_NAMES.get(row.get("asubType"), ""),
+            "balanceDirection": _DIRECTION.get(row.get("direction"), ""),
+        }
+        if row.get("assistingAccounting"):
+            aux = _join_names(row.get("aatypeNames") or "")
+            if aux:
+                vo["auxiliaryAccounting"] = aux
+        if row.get("foreigncurrency"):
+            items = row.get("fcItems") or []
+            codes = [str(c.get("fcCode") or "") for c in items if isinstance(c, dict)]
+            joined = "/".join(dict.fromkeys(c for c in codes if c and c.upper() != "RMB"))
+            if joined:
+                vo["currencyAccounting"] = joined
+            if row.get("fcAdjust"):
+                vo["adjustments"] = "是"
+        out.append(vo)
+    return out
+
+
+def _date(text: str) -> str:
+    """vdate 形如 2019/10/13 0:00:00 -> 2019-10-13。"""
+    return str(text or "").split(" ")[0].replace("/", "-")
+
+
+def clean_vouchers(rows: list[dict]) -> list[dict]:
+    """柠檬云凭证行（含 voucherLines 分录）-> 每分录一行的导入凭证字段。"""
+    out = []
+    for row in rows:
+        word = f"{row.get('vgName') or '记'}-{row.get('vnum')}"
+        date = _date(row.get("vdate"))
+        for line in row.get("voucherLines") or []:
+            debit = line.get("debit") or 0
+            credit = line.get("credit") or 0
+            vo = {
+                "voucherNumber": word,
+                "date": date,
+                "digest": line.get("description") or "",
+                "subjectTitle": line.get("asubName") or "",
+                "makingPeople": row.get("preparedBy") or "",
+                "auditor": row.get("approvedBy") or "",
+            }
+            if debit:
+                vo["debitAmount"] = debit
+            else:
+                vo["creditAmount"] = credit
+            out.append(vo)
+    return out
+
+
+def load_all_vouchers(client, first_pid: int, last_pid: int, page_size: int = 50) -> list[dict]:
+    """翻页拉取全量凭证（客户端本地执行）。"""
+    all_rows: list[dict] = []
+    page = 1
+    while True:
+        data = client.vouchers(first_pid, last_pid, page=page, page_size=page_size) or {}
+        rows = data.get("data") or []
+        all_rows.extend(rows)
+        count = int(data.get("count") or 0)
+        if not rows or len(all_rows) >= count:
+            break
+        page += 1
+    return all_rows

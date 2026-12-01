@@ -96,7 +96,7 @@ class PlatformRegistryTest(unittest.TestCase):
         self.assertTrue(demo["available"])
 
         # 未实现/未知平台拒绝
-        self.assertEqual(s.post(self.base + "/api/platforms/nmy/login", json={}).status_code, 404)
+        self.assertEqual(s.post(self.base + "/api/platforms/hkj/login", json={}).status_code, 404)
         self.assertEqual(s.get(self.base + "/api/platforms/nope/me").status_code, 404)
 
         # 登录 -> 账套 -> 导入（编排层零改动）

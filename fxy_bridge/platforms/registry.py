@@ -10,7 +10,6 @@ from .base import PlatformAdapter, PlatformMeta
 
 # 已规划、尚未实现客户端直连的平台（占位卡片）
 _PLANNED: tuple[PlatformMeta, ...] = (
-    PlatformMeta(id="nmy", name="柠檬云", mode="file", color="#5BB85C"),
     PlatformMeta(id="hkj", name="用友好会计", mode="file", color="#29B6F6"),
     PlatformMeta(id="zwy", name="金蝶账无忧", mode="file", color="#7E57C2"),
     PlatformMeta(id="gen", name="通用导入", mode="file", color="#90A4AE"),
@@ -44,7 +43,9 @@ def list_platforms() -> list[dict]:
     return [m.to_dict() for m in sorted(metas.values(), key=lambda m: order.get(m.id, len(order)))]
 
 
-# 内置平台：精斗云（导入即注册）
+# 内置平台：精斗云 / 柠檬云（导入即注册）
 from .jdy.adapter import JdyAdapter  # noqa: E402
+from .nmy.adapter import NmyAdapter  # noqa: E402
 
 register(JdyAdapter)
+register(NmyAdapter)

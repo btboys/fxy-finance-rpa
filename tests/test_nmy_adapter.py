@@ -1,0 +1,198 @@
+"""柠檬云适配器自检：清洗映射单测 + 假客户端全链路（授权→登录→账套→导入）。
+
+运行：python3 -m unittest tests.test_nmy_adapter -v
+"""
+import json
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import requests
+
+from fxy_bridge.platforms import registry
+from fxy_bridge.platforms.nmy.adapter import NmyAdapter
+from fxy_bridge.platforms.nmy.mapper import clean_subjects, clean_vouchers, map_standard
+from fxy_bridge.server import app
+
+PUSHED = []
+
+NMY_SUBJECT_ROW = {"asubId": 1, "asubCode": "1001", "asubName": "库存现金", "asubType": 1,
+                   "direction": 1, "assistingAccounting": 0, "aatypeNames": "",
+                   "foreigncurrency": 0, "fcAdjust": 0, "fcItems": []}
+NMY_VOUCHER_ROW = {"vgName": "记", "vnum": 1, "vdate": "2025/1/31 0:00:00",
+                   "preparedBy": "柯清华", "approvedBy": "",
+                   "voucherLines": [
+                       {"asubName": "1001 库存现金", "description": "销售商品", "debit": 100.0, "credit": 0.0},
+                       {"asubName": "6001 主营业务收入", "description": "销售商品", "debit": 0.0, "credit": 100.0}]}
+
+
+class NmyMapperTest(unittest.TestCase):
+    def test_科目清洗(self):
+        out = clean_subjects([NMY_SUBJECT_ROW])
+        self.assertEqual(out[0]["code"], "1001")
+        self.assertEqual(out[0]["name"], "库存现金")
+        self.assertEqual(out[0]["type"], "流动资产")
+        self.assertEqual(out[0]["balanceDirection"], "借")
+        self.assertNotIn("auxiliaryAccounting", out[0])
+
+    def test_辅助核算归一为斜杠分割(self):
+        row = dict(NMY_SUBJECT_ROW, asubCode="112301", assistingAccounting=1, aatypeNames="客户,部门")
+        out = clean_subjects([row])
+        self.assertEqual(out[0]["auxiliaryAccounting"], "客户/部门")
+
+    def test_外币与期末调汇(self):
+        row = dict(NMY_SUBJECT_ROW, foreigncurrency=1, fcAdjust=1,
+                   fcItems=[{"fcCode": "RMB"}, {"fcCode": "USD"}])
+        out = clean_subjects([row])
+        self.assertEqual(out[0]["currencyAccounting"], "USD")
+        self.assertEqual(out[0]["adjustments"], "是")
+
+    def test_凭证清洗每分录一行(self):
+        out = clean_vouchers([NMY_VOUCHER_ROW])
+        self.assertEqual(len(out), 2)
+        self.assertEqual(out[0]["voucherNumber"], "记-1")
+        self.assertEqual(out[0]["date"], "2025-1-31")
+        self.assertEqual(out[0]["subjectTitle"], "1001 库存现金")
+        self.assertEqual(out[0]["debitAmount"], 100.0)
+        self.assertEqual(out[1]["creditAmount"], 100.0)
+        self.assertEqual(out[0]["makingPeople"], "柯清华")
+
+    def test_准则映射(self):
+        self.assertEqual(map_standard(1), "SMALL_BUSINESS")
+        self.assertEqual(map_standard(2), "BUSINESS")
+        self.assertEqual(map_standard(2, 1), "BUSINESS20191")
+        self.assertEqual(map_standard(2, 2), "BUSINESS20192")
+        self.assertEqual(map_standard(3), "NONGOVERNMENTAL")
+        self.assertEqual(map_standard(4), "FARMER")
+        self.assertEqual(map_standard(6), "TRADE_UNION")
+        self.assertIsNone(map_standard(7))  # 农村集体经济组织无对应枚举
+        self.assertIsNone(map_standard(None))
+
+
+class FakeNmyClient:
+    """替身柠檬云客户端：不触网，验证适配器编排与清洗+push 链路。"""
+
+    def __init__(self):
+        self.account = None
+        self.appasid = None
+
+    def login(self, account, password):
+        self.account = account
+        return {"access_token": "t"}
+
+    def user_info(self):
+        return {"userName": "测试用户", "mobile": "13800000000"}
+
+    def top_info(self):
+        return {"accountList": [{"asid": 9001, "appAsId": "9001X", "asname": "账套A",
+                                 "accountStandard": 1, "asStartYear": 2025, "asStartMonth": 1}]}
+
+    def switch_account(self, asid):
+        self.appasid = f"{asid}X"
+        return {"appAsid": self.appasid}
+
+    def account_info(self):
+        return {"accountStandard": 1, "subAccountingStandard": 0, "asubLength": "4222"}
+
+    def periods(self):
+        return [{"pid": 1, "year": 2025, "sn": 1}, {"pid": 2, "year": 2025, "sn": 2}]
+
+    def subjects(self):
+        return [NMY_SUBJECT_ROW]
+
+    def vouchers(self, period_start, period_end, page=1, page_size=50):
+        return {"data": [NMY_VOUCHER_ROW], "count": 1}
+
+    def save_token(self, path):
+        pass
+
+
+class FakeNmyAdapter(NmyAdapter):
+    def __init__(self):
+        super().__init__()
+        self.client = FakeNmyClient()
+
+
+class FakeFxy(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if self.path == "/login":
+            body = json.dumps({"success": True, "data": {"realName": "测试用户"}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Token-Value", "tok-nmy")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        assert self.headers.get("v5token") == "tok-nmy"
+        if self.path == "/sync/jdy/push":
+            PUSHED.append(json.loads(raw or b"{}"))
+        body = json.dumps({"success": True}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class NmyBridgeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        app.restore_session = lambda: None
+        cls._real_nmy = registry.get("nmy")
+        registry.register(FakeNmyAdapter)
+        cls.fxy = ThreadingHTTPServer(("127.0.0.1", 0), FakeFxy)
+        cls.fxy_base = "http://127.0.0.1:%d" % cls.fxy.server_address[1]
+        cls.app = app.make_server("127.0.0.1", 0)
+        cls.base = "http://127.0.0.1:%d" % cls.app.server_address[1]
+        for srv in (cls.fxy, cls.app):
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        registry.register(cls._real_nmy)
+        cls.fxy.shutdown()
+        cls.app.shutdown()
+
+    def test_柠檬云全链路(self):
+        s = requests.Session()
+        platforms = s.get(self.base + "/api/platforms").json()["platforms"]
+        nmy = next(p for p in platforms if p["id"] == "nmy")
+        self.assertTrue(nmy["available"])  # 占位卡片已补成可用平台
+        self.assertEqual(nmy["loginFields"][0]["name"], "account")
+
+        s.post(self.base + "/api/fxy/login", json={
+            "baseUrl": self.fxy_base, "mobile": "13800000000", "password": "pwd"})
+        r = s.post(self.base + "/api/platforms/nmy/login", json={"account": "13800000000", "password": "pwd"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["corp"]["corpName"], "测试用户")
+
+        r = s.get(self.base + "/api/platforms/nmy/accounts")
+        self.assertEqual(r.status_code, 200, r.text)
+        item = r.json()["accounts"]["items"][0]
+        self.assertEqual(item["acctId"], 9001)
+        self.assertEqual(item["standard"], "SMALL_BUSINESS")
+
+        r = s.post(self.base + "/api/import", json={
+            "platform": "nmy", "acctId": 9001, "companyName": "账套A",
+            "accountStandard": "BUSINESS", "standardAuto": True})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["subjects"], 1)
+        self.assertEqual(r.json()["vouchers"], 2)
+        pushed = PUSHED[-1]
+        self.assertEqual(pushed["accountStandard"], "SMALL_BUSINESS")  # 账套实际准则覆盖默认
+        self.assertEqual(pushed["subjects"][0]["type"], "流动资产")
+        self.assertEqual(pushed["vouchers"][0]["voucherNumber"], "记-1")
+        self.assertEqual(pushed["vouchers"][0]["debitAmount"], 100.0)
+
+        # 未登录平台时导入拒绝
+        s.post(self.base + "/api/platforms/nmy/logout")
+        r = s.post(self.base + "/api/import", json={
+            "platform": "nmy", "acctId": 9001, "companyName": "账套A"})
+        self.assertEqual(r.status_code, 401)
+
+
+if __name__ == "__main__":
+    unittest.main()

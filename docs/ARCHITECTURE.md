@@ -21,6 +21,7 @@ Infrastructure   fxy_bridge/platforms/jdy/*（精斗云 HTTP 客户端/清洗）
 | `fxy_bridge/core/` | 平台无关：错误体系（BridgeError/TwoFactorRequired/SessionError）、导入载荷、准则识别、会话存储 |
 | `fxy_bridge/platforms/` | 来源平台适配器 + 注册表；`base.py` 定义契约，`registry.py` 注册与平台卡片数据 |
 | `fxy_bridge/platforms/jdy/` | 精斗云：`client.py`（HTTP 复刻登录/业务会话）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |
+| `fxy_bridge/platforms/nmy/` | 柠檬云：`client.py`（OAuth2 登录/账套/科目/凭证）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |
 | `fxy_bridge/fxy/` | 目标系统纷析云：授权登录（/api 前缀自动探测）、`/sync/jdy/push` |
 | `fxy_bridge/server/` | 本地 HTTP 服务：`app.py`（静态资源/会话 cookie）、`routes.py`（泛化路由）、`static/`（前端产物 + 精斗云工作台） |
 | `web/` | React 前端：平台卡片（注册表驱动）、通用导入流程 ImportFlow |
@@ -30,7 +31,7 @@ Infrastructure   fxy_bridge/platforms/jdy/*（精斗云 HTTP 客户端/清洗）
 导入编排与平台无关：
 
 ```
-session 模式（HTTP 拉取，如精斗云）：
+session 模式（HTTP 拉取，如精斗云 / 柠檬云）：
     login -> list_accounts -> fetch_ledger(acctId) -> build_payload(ledger, opts) -> FxyClient.push
 
 file 模式（导出文件解析，槽位已留、暂未实现）：
@@ -74,6 +75,7 @@ POST /api/import                        单账套导入 {platform, acctId, compa
 会话：`HttpOnly` cookie `fxy_sid` → 内存会话 `{fxy: FxyClient|None, platforms: {id: slot}, lock}`；
 启动时 `restore_session()` 用落盘 cookie 恢复各 session 平台登录态。
 
-## 精斗云协议细节
+## 平台协议细节
 
-登录链路、云会计产品会话、账套接口与字段实测见 [platforms/jdy.md](platforms/jdy.md)。
+- 精斗云：登录链路、云会计产品会话、账套接口与字段实测见 [platforms/jdy.md](platforms/jdy.md)。
+- 柠檬云：OAuth2 鉴权三件套、账套/期间/科目/凭证接口与清洗映射见 [platforms/nmy.md](platforms/nmy.md)。

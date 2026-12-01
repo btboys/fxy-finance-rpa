@@ -1,10 +1,11 @@
 # fxy-bridge · 纷析云旧账导入客户端
 
 从主流财务软件迁移旧账数据到纷析云：来源平台账号授权后批量直连导入，客户端本地拉取并清洗，
-服务端只接收清洗后的标准数据建账导入。当前内置**金蝶精斗云**直连；架构按多平台桥接设计，
+服务端只接收清洗后的标准数据建账导入。当前内置**金蝶精斗云**、**柠檬云**直连；架构按多平台桥接设计，
 新平台（含 Excel/备份文件导入型）以适配器方式接入，见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 - 精斗云接口实测文档：[docs/platforms/jdy.md](docs/platforms/jdy.md)
+- 柠檬云接口实测文档：[docs/platforms/nmy.md](docs/platforms/nmy.md)
 - 架构与新平台接入指南：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## 目录结构
@@ -13,7 +14,8 @@
 fxy_bridge/
 ├── core/            # 平台无关：错误体系 / 导入载荷 / 准则识别 / 会话存储
 ├── platforms/       # 来源平台适配器 + 注册表（base.py 契约，registry.py 注册）
-│   └── jdy/         # 精斗云：client.py（HTTP 客户端）/ mapper.py（清洗）/ adapter.py
+│   ├── jdy/         # 精斗云：client.py（HTTP 客户端）/ mapper.py（清洗）/ adapter.py
+│   └── nmy/         # 柠檬云：OAuth2 登录 + 账套/科目/凭证拉取 + 清洗
 ├── fxy/             # 纷析云（目标系统）：授权登录 + push
 ├── server/          # 本地 HTTP 服务：app.py / routes.py / static/（前端产物 + 工作台）
 ├── cli.py           # fxy 命令行（--platform 选择来源平台，默认 jdy）
@@ -43,6 +45,10 @@ python3 -m fxy_bridge basedata --acct <账套ID> --json
 
 # 透传任意接口（已带登录态，精斗云）
 python3 -m fxy_bridge request POST /workbench/api/service/servicelist/getown --body '{"pageSize":10,"currentPage":1}'
+
+# 柠檬云（--platform nmy）
+NMY_PASSWORD='***' python3 -m fxy_bridge --platform nmy login --account 13800000000
+python3 -m fxy_bridge --platform nmy accounts
 ```
 
 安装发行包（`pip install .`）后等价命令为 `fxy ...`。参数也可用环境变量：
@@ -64,8 +70,8 @@ print(c.corp_current()["corpInfo"]["corpName"])
 python3 -m fxy_bridge web --port 8765     # 打开 http://127.0.0.1:8765
 ```
 
-- 首页平台卡片由 `GET /api/platforms`（注册表）驱动；精斗云卡片进入批量导入流程：
-  授权纷析云账号 → 登录精斗云 → 勾选账套批量导入（准则自动匹配账套实际准则，可手动改）。
+- 首页平台卡片由 `GET /api/platforms`（注册表）驱动；精斗云/柠檬云卡片进入批量导入流程：
+  授权纷析云账号 → 登录来源平台 → 勾选账套批量导入（准则自动匹配账套实际准则，可手动改）。
 - 凭据与 cookie 不下发浏览器（`HttpOnly` sid），拉取与清洗全部在客户端本地执行。
 - 精斗云工作台（基础资料/凭证/固定资产浏览）：`/workbench.html`。
 - 免登录：桌面端登录成功后 cookie 落盘，下次启动 `restore_session()` 直接恢复。
@@ -123,3 +129,9 @@ python3 -m unittest discover -s tests -v
 - 账号开启二次验证会抛 `TwoFactorRequired`，纯密码 HTTP 登录无法继续。
 - 会话约 12 小时（`jdySessionId` Max-Age 43200），过期后重新 `login`。
 - 同一账号的 VIP 会话会被新的进入顶掉；不要多客户端同时操作同一账套。
+
+## 已知边界（柠檬云）
+
+- 会话约 24 小时，`refresh_token` 自动续期；续期失败需重新登录。
+- 仅覆盖免费版（japigr）；代账版/专业版主机不同，未接入。
+- 非小企业准则账套的科目类别经服务端归一可能偏差，导入后需核对，详见 [docs/platforms/nmy.md](docs/platforms/nmy.md)。

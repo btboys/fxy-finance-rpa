@@ -27,13 +27,13 @@ def _adapter(args):
     if client is not None:  # 精斗云：会话夹具与 HTTP 参数
         client.timeout = args.timeout
         client.verify_tls = not args.insecure
-        if not args.no_cookie:
+        if not args.no_cookie and hasattr(client, "load_cookies"):
             path = args.cookie_file
             if path == DEFAULT_COOKIE_FILE and not os.path.exists(path) and os.path.exists(LEGACY_COOKIE_FILE):
                 path = LEGACY_COOKIE_FILE
             client.load_cookies(path)
         vip_cookie = os.environ.get("JDY_VIP_COOKIE")
-        if vip_cookie:
+        if vip_cookie and hasattr(client, "import_vip_cookie"):
             client.import_vip_cookie(vip_cookie)
     return adapter
 
@@ -47,10 +47,11 @@ def _jdy_client(args):
 
 
 def cmd_login(args) -> int:
-    account = args.account or os.environ.get("JDY_ACCOUNT")
-    password = args.password or os.environ.get("JDY_PASSWORD")
+    prefix = args.platform.upper()
+    account = args.account or os.environ.get(f"{prefix}_ACCOUNT")
+    password = args.password or os.environ.get(f"{prefix}_PASSWORD")
     if not account or not password:
-        print("缺少账号或密码：用 --account/--password 或 JDY_ACCOUNT/JDY_PASSWORD", file=sys.stderr)
+        print(f"缺少账号或密码：用 --account/--password 或 {prefix}_ACCOUNT/{prefix}_PASSWORD", file=sys.stderr)
         return 2
 
     adapter = _adapter(args)
@@ -64,7 +65,7 @@ def cmd_login(args) -> int:
         return 1
 
     client = getattr(adapter, "client", None)
-    if client is not None and not args.no_cookie:
+    if client is not None and not args.no_cookie and hasattr(client, "save_cookies"):
         client.save_cookies(args.cookie_file)
     _print({"corp": result.get("corp"), "cookieFile": None if args.no_cookie else args.cookie_file})
     return 0
@@ -101,7 +102,7 @@ def cmd_accounts(args) -> int:
     adapter = _adapter(args)
     client = getattr(adapter, "client", None)
     try:
-        if client is not None and args.product_type:  # 精斗云：可指定产品类型（调试）
+        if client is not None and args.product_type and hasattr(client, "vip_accounts"):  # 精斗云：可指定产品类型（调试）
             try:
                 data = client.vip_accounts(args.product_type)
             except SessionError:
@@ -154,7 +155,7 @@ def cmd_web(args) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="fxy", description="纷析云旧账导入客户端（多平台桥接）")
-    p.add_argument("--platform", default="jdy", help="来源平台 id（默认 jdy）")
+    p.add_argument("--platform", default="jdy", help="来源平台 id（jdy 精斗云 / nmy 柠檬云，默认 jdy）")
     p.add_argument("--cookie-file", default=os.environ.get(COOKIE_ENV, DEFAULT_COOKIE_FILE))
     p.add_argument("--timeout", type=float, default=20.0)
     p.add_argument("--no-cookie", action="store_true", help="不使用也不写入 cookie 文件")
