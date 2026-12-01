@@ -59,8 +59,6 @@ def self_test() -> int:
     try:
         html = urllib.request.urlopen(base + "/", timeout=10).read().decode("utf-8")
         result["html_ok"] = "旧账导入" in html and 'id="root"' in html
-        wb = urllib.request.urlopen(base + "/workbench.html", timeout=10).read().decode("utf-8")
-        result["workbench_ok"] = "loginForm" in wb
         try:
             urllib.request.urlopen(base + "/api/platforms/jdy/me", timeout=10)
             result["api_me_status"] = 200
@@ -70,7 +68,7 @@ def self_test() -> int:
         result["error"] = f"{type(exc).__name__}: {exc}"
     finally:
         httpd.shutdown()
-    ok = bool(result.get("html_ok")) and bool(result.get("workbench_ok")) and result.get("api_me_status") == 401
+    ok = bool(result.get("html_ok")) and result.get("api_me_status") == 401
     result["ok"] = ok
     path = os.path.join(tempfile.gettempdir(), "fxybridge-selftest.json")
     with open(path, "w", encoding="utf-8") as f:

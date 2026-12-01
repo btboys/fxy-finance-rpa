@@ -23,7 +23,7 @@ Infrastructure   fxy_bridge/platforms/jdy/*（精斗云 HTTP 客户端/清洗）
 | `fxy_bridge/platforms/jdy/` | 精斗云：`client.py`（HTTP 复刻登录/业务会话）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |
 | `fxy_bridge/platforms/nmy/` | 柠檬云：`client.py`（OAuth2 登录/账套/科目/凭证）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |
 | `fxy_bridge/fxy/` | 目标系统纷析云：授权登录（/api 前缀自动探测）、`/sync/jdy/push` |
-| `fxy_bridge/server/` | 本地 HTTP 服务：`app.py`（静态资源/会话 cookie）、`routes.py`（泛化路由）、`static/`（前端产物 + 精斗云工作台） |
+| `fxy_bridge/server/` | 本地 HTTP 服务：`app.py`（静态资源/会话 cookie）、`routes.py`（泛化路由）、`static/`（前端产物） |
 | `web/` | React 前端：平台卡片（注册表驱动）、通用导入流程 ImportFlow |
 
 ## 核心契约：产出标准账套数据
@@ -47,8 +47,7 @@ file 模式（导出文件解析，槽位已留、暂未实现）：
 
 1. 新建 `fxy_bridge/platforms/<id>/`，实现 `PlatformAdapter`：
    - `meta = PlatformMeta(id, name, mode, available=True, color, sub, login_fields)`
-   - session 模式：`login / me / list_accounts / fetch_ledger / build_payload`（可选 `restore` 免登录、
-     `basedata / vouchers / assets` 工作台浏览能力）
+   - session 模式：`login / me / list_accounts / fetch_ledger / build_payload`（可选 `restore` 免登录）
    - file 模式：`parse_file` 产出与 `fetch_ledger` 同形态的原始数据，复用 `build_payload`
 2. 在 `platforms/registry.py` 末尾 `register(<Adapter>)`。
 3. 完成——无需改动路由/编排/前端：
@@ -66,7 +65,6 @@ GET  /api/platforms                     平台卡片（注册表驱动）
 POST /api/platforms/{id}/login|logout   来源平台登录/登出
 GET  /api/platforms/{id}/me             当前登录信息（含免登录恢复回退）
 GET  /api/platforms/{id}/accounts       账套列表（含准则自动识别）
-GET  /api/platforms/{id}/basedata|vouchers|assets   工作台浏览（按适配器能力，不支持返回 404）
 GET  /api/fxy/me                        纷析云授权态（platforms: 已登录平台 id 列表）
 POST /api/fxy/login|logout              纷析云授权/解除
 POST /api/import                        单账套导入 {platform, acctId, companyName, vatType, accountStandard, standardAuto}

@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { Button, Layout, Space, Typography } from "antd";
-import { api } from "./api.js";
+import React, { useState } from "react";
+import { Layout, Typography } from "antd";
 import { APP_NAME, BRAND } from "./brand.js";
 import Home from "./Home.jsx";
 import ImportFlow from "./ImportFlow.jsx";
@@ -9,11 +8,6 @@ const { Header, Content } = Layout;
 
 export default function App() {
   const [platform, setPlatform] = useState(null);
-  const [hasWorkbench, setHasWorkbench] = useState(false);
-
-  useEffect(() => {
-    api.platformMe("jdy").then(() => setHasWorkbench(true)).catch(() => {});
-  }, []);
 
   return (
     <Layout style={{ minHeight: "100vh" }}>
@@ -25,12 +19,6 @@ export default function App() {
         <Typography.Text type="secondary" style={{ fontSize: 12, marginLeft: 10 }}>
           从主流财务软件迁移旧账数据到{BRAND}
         </Typography.Text>
-        <span style={{ flex: 1 }} />
-        {hasWorkbench && (
-          <Button size="small" onClick={() => { window.location.href = "/workbench.html"; }}>
-            精斗云工作台 →
-          </Button>
-        )}
       </Header>
       <Content style={{ padding: 24, maxWidth: 980, width: "100%", margin: "0 auto" }}>
         {platform === null

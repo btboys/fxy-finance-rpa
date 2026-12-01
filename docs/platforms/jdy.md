@@ -393,9 +393,6 @@ POST /fa/v1/card/list
 | POST | `/api/platforms/jdy/login` | `{"account","password"}` | `{corp, services}`，下发 `fxy_sid` |
 | GET | `/api/platforms/jdy/me` | — | `{corp, services}`；无会话但 cookie 文件有效时自动恢复并下发 sid |
 | GET | `/api/platforms/jdy/accounts` | — | `{accounts:{total, items:[{acctId,number,name,year,period,currentPeriod,modifyName,modifyTime,standard}]}}`；产品会话缺失时抛 409 并附 `raw` 服务项 |
-| GET | `/api/platforms/jdy/basedata` | `?acct=<acctId>` | `{account, info, counts, data}`，`data` 含 §4 十项 + `auxItemsByClass` / `financeBalances` |
-| GET | `/api/platforms/jdy/assets` | `?acct=&period=&page=` | `{period, records, pages, page, types:[…], rows:[…]}`（卡片 + 类别） |
-| GET | `/api/platforms/jdy/vouchers` | `?acct=&from=&to=&page=` | `{records, pages, page, totalDebit, totalCredit, rows:[…]}`（行已归一化） |
 | POST | `/api/platforms/jdy/logout` | — | 清除精斗云会话槽 |
 
 导入桥接（平台无关）：`POST /api/fxy/login` 授权纷析云账号后，`POST /api/import`

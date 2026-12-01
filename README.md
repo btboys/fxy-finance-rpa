@@ -17,7 +17,7 @@ fxy_bridge/
 │   ├── jdy/         # 精斗云：client.py（HTTP 客户端）/ mapper.py（清洗）/ adapter.py
 │   └── nmy/         # 柠檬云：OAuth2 登录 + 账套/科目/凭证拉取 + 清洗
 ├── fxy/             # 纷析云（目标系统）：授权登录 + push
-├── server/          # 本地 HTTP 服务：app.py / routes.py / static/（前端产物 + 工作台）
+├── server/          # 本地 HTTP 服务：app.py / routes.py / static/（前端产物）
 ├── cli.py           # fxy 命令行（--platform 选择来源平台，默认 jdy）
 └── desktop.py       # 桌面壳（pywebview，缺失时降级系统浏览器）
 web/                 # React + Ant Design 前端（平台卡片 / 通用导入流程）
@@ -73,7 +73,6 @@ python3 -m fxy_bridge web --port 8765     # 打开 http://127.0.0.1:8765
 - 首页平台卡片由 `GET /api/platforms`（注册表）驱动；精斗云/柠檬云卡片进入批量导入流程：
   授权纷析云账号 → 登录来源平台 → 勾选账套批量导入（准则自动匹配账套实际准则，可手动改）。
 - 凭据与 cookie 不下发浏览器（`HttpOnly` sid），拉取与清洗全部在客户端本地执行。
-- 精斗云工作台（基础资料/凭证/固定资产浏览）：`/workbench.html`。
 - 免登录：桌面端登录成功后 cookie 落盘，下次启动 `restore_session()` 直接恢复。
 
 调试/运维夹具（直接复用已有云会计会话）：

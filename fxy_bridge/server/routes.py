@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import re
 from http import HTTPStatus
-from urllib.parse import parse_qs, urlparse
 
 import requests
 
@@ -26,21 +25,6 @@ from ..fxy.client import FxyClient
 from ..platforms import registry
 
 _PLATFORM_ROUTE = re.compile(r"^/api/platforms/([a-z0-9_-]+)(?:/([a-z-]+))?$")
-
-
-def _query(h) -> dict:
-    return parse_qs(urlparse(h.path).query)
-
-
-def _qs(qs: dict, key: str, default: str = "") -> str:
-    return (qs.get(key) or [default])[0]
-
-
-def _page(qs: dict) -> int:
-    try:
-        return max(1, int(_qs(qs, "page", "1")))
-    except ValueError:
-        return 1
 
 
 def _platform_meta(platform_id: str) -> dict | None:
@@ -107,7 +91,6 @@ def handle_get(h, path: str) -> bool:
         h._json(HTTPStatus.UNAUTHORIZED, {"error": "未登录"})
         return True
     adapter = slot["adapter"]
-    qs = _query(h)
     try:
         if action == "me":
             h._json(HTTPStatus.OK, adapter.me(), cookie=cookie)
@@ -115,20 +98,6 @@ def handle_get(h, path: str) -> bool:
             with sess["lock"]:
                 data = adapter.list_accounts()
             h._json(HTTPStatus.OK, {"accounts": data})
-        elif action == "basedata":
-            with sess["lock"]:
-                data = adapter.basedata(_qs(qs, "acct") or None)
-            h._json(HTTPStatus.OK, data)
-        elif action == "vouchers":
-            to_period = _qs(qs, "to")
-            from_period = _qs(qs, "from") or to_period
-            with sess["lock"]:
-                data = adapter.vouchers(_qs(qs, "acct") or None, from_period, to_period, page=_page(qs))
-            h._json(HTTPStatus.OK, data)
-        elif action == "assets":
-            with sess["lock"]:
-                data = adapter.assets(_qs(qs, "acct") or None, _qs(qs, "period") or None, page=_page(qs))
-            h._json(HTTPStatus.OK, data)
         else:
             h._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
     except NotImplementedError:

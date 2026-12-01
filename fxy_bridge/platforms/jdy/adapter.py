@@ -1,7 +1,6 @@
 """金蝶精斗云（jdy.com）平台适配器。
 
 session 模式：HTTP 复刻登录 -> 账套列表 -> 本地拉取原始数据 -> 清洗为标准导入载荷。
-工作台浏览能力（basedata/vouchers/assets）为精斗云专属，供 workbench.html 使用。
 """
 
 from __future__ import annotations
@@ -207,93 +206,6 @@ class JdyAdapter(PlatformAdapter):
             account_standard=standard,
             enable_date=enable_date,
         )
-
-    # ---------- 工作台浏览能力 ----------
-
-    def _ensure_open(self, acct_id: str | None) -> None:
-        if not getattr(self.client, "_fi_base", None) or getattr(self.client, "account_id", None) != str(acct_id):
-            self.client.open_account(acct_id or None)
-
-    def basedata(self, acct_id: str | None) -> dict:
-        item = self.client.open_account(acct_id or None)
-        info = self.client.account_info()
-        data = self.client.base_data()
-        return {
-            "account": {"acctId": item.get("acctId"), "name": item.get("name")},
-            "info": info,
-            "counts": {k: _count(v) for k, v in data.items()},
-            "data": data,
-        }
-
-    def vouchers(self, acct_id: str | None, from_period: str, to_period: str, page: int = 1) -> dict:
-        self._ensure_open(acct_id)
-        data = self.client.vouchers(from_period, to_period, page=page, page_size=50)
-        rows = [
-            {
-                "voucherNo": r.get("voucherNo"),
-                "date": r.get("date"),
-                "period": r.get("yearPeriod"),
-                "explanation": r.get("explanation"),
-                "debit": r.get("debitTotal"),
-                "credit": r.get("creditTotal"),
-                "userName": r.get("userName"),
-                "checked": r.get("checked"),
-                "checkName": r.get("checkName"),
-                "posted": r.get("posted"),
-            }
-            for r in (data.get("rows") or [])
-        ]
-        return {
-            "records": data.get("records"),
-            "pages": data.get("totalPage"),
-            "page": data.get("page", page),
-            "totalDebit": data.get("totalDebit"),
-            "totalCredit": data.get("totalCredit"),
-            "rows": rows,
-        }
-
-    def assets(self, acct_id: str | None, period: str | None, page: int = 1) -> dict:
-        self._ensure_open(acct_id)
-        info = self.client.account_info()
-        period = period or str(info.get("CURPERIOD") or "")
-        types = self.client.asset_types()
-        cards = self.client.asset_cards(period, page=page, rows=50)
-        rows = []
-        for item in cards.get("rows") or []:
-            card = item.get("card") or {}
-            rows.append(
-                {
-                    "number": card.get("number"),
-                    "name": card.get("name"),
-                    "typeName": item.get("typeName"),
-                    "departmentName": item.get("departmentName"),
-                    "beginDate": card.get("beginDate"),
-                    "orgVal": card.get("orgVal"),
-                    "deprService": card.get("deprService"),
-                    "netValEnd": card.get("netValEnd"),
-                    "perDepreciation": card.get("perDepreciation"),
-                    "lifePeriods": card.get("lifePeriods"),
-                    "usagePeriods": card.get("usagePeriods"),
-                    "salvageRate": card.get("salvageRate"),
-                    "state": card.get("state"),
-                }
-            )
-        return {
-            "period": period,
-            "records": cards.get("records"),
-            "pages": cards.get("totalPage"),
-            "page": cards.get("page", page),
-            "types": [
-                {
-                    "number": x.get("number"),
-                    "name": x.get("name"),
-                    "usageYear": x.get("usageYear"),
-                    "salvageRate": x.get("salvageRate"),
-                }
-                for x in types
-            ],
-            "rows": rows,
-        }
 
     # ---------- 透传调试 ----------
 

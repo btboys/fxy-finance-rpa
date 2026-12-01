@@ -109,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
             return {}
 
     def _serve_static(self, path: str) -> bool:
-        """静态资源（React 构建产物 index.html/assets/* 与 workbench.html），限定在静态目录内。"""
+        """静态资源（React 构建产物 index.html/assets/*），限定在静态目录内。"""
         rel = path.lstrip("/") or "index.html"
         root = STATIC_ROOT.resolve()
         target = (root / rel).resolve()
