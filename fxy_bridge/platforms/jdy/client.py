@@ -55,6 +55,23 @@ ACCT_PRODUCT = "acct_v4"
 _AUX_CLASS_NAMES = {1: "客户", 2: "供应商", 3: "职员", 4: "存货", 5: "客户", 6: "部门"}
 
 
+def _normalize_data_uri(uri: str) -> str:
+    """微信小程序码接口声明 png、实际为 jpg：按文件头修正 data URI 的 mime，避免浏览器不解。"""
+    text = str(uri or "")
+    if not text.startswith("data:") or "," not in text:
+        return text
+    head, payload = text.split(",", 1)
+    try:
+        magic = base64.b64decode(payload[:16])
+    except Exception:  # noqa: BLE001 - 解码失败按原样返回
+        return text
+    if magic.startswith(b"\xff\xd8\xff"):
+        return "data:image/jpeg;base64," + payload
+    if magic.startswith(b"\x89PNG"):
+        return "data:image/png;base64," + payload
+    return text
+
+
 def _first_url(item: dict) -> str | None:
     for key in ("url", "linkUrl", "enterUrl", "href", "serviceUrl", "jumpUrl"):
         value = item.get(key)
@@ -169,13 +186,16 @@ class JdyClient:
 
     # ---------- 登录 ----------
 
-    def _warm_up(self, account: str) -> None:
+    def _warm_browser(self) -> None:
         """打开登录页，让服务端下发 tgw_l7_route / rec_id / browserId。"""
         self.s.get(LOGIN_PAGE, timeout=self.timeout, verify=self.verify_tls)
+        if not self.s.cookies.get("browserId"):
+            self.s.cookies.set("browserId", uuid.uuid4().hex, domain=".jdy.com", path="/")
+
+    def _warm_up(self, account: str) -> None:
+        """登录前的账号维度暖场（灰名单探测 + 系统参数 + 登录态检查）。"""
+        self._warm_browser()
         browser_id = self.s.cookies.get("browserId")
-        if not browser_id:
-            browser_id = uuid.uuid4().hex
-            self.s.cookies.set("browserId", browser_id, domain=".jdy.com", path="/")
         self.post(
             "/workbench/api/extension/gray/isGrayAccount",
             {"account": account, "browserId": browser_id},
@@ -232,6 +252,48 @@ class JdyClient:
         else:  # 已处于授权会话时直接返回 200
             self.get(INDEX_PAGE)
         return self.corp_current()
+
+    # ---------- 扫码登录（微信） ----------
+
+    QR_PENDING = "5002013016"   # 微信扫码登录未完成，请继续等待
+
+    def wechat_qr(self) -> dict:
+        """获取微信扫码登录二维码。
+
+        POST /workbench/api/sso/login/wechat/wxUrl
+        -> {"wxCodeImg": "data:image/png;base64,...", "jdyKey": "..."}
+        二维码图片直接由接口下发（data URI），客户端只需展示并轮询。
+        """
+        self._warm_browser()
+        data = self.api("POST", "/workbench/api/sso/login/wechat/wxUrl", {}) or {}
+        image, key = data.get("wxCodeImg"), data.get("jdyKey")
+        if not image or not key:
+            raise SessionError("获取扫码登录二维码失败", payload=data)
+        return {"key": key, "image": _normalize_data_uri(image)}
+
+    def wechat_qr_poll(self, key: str) -> dict:
+        """轮询扫码状态；扫码确认后换业务会话。
+
+        POST /workbench/api/sso/login/wechat/poll {"jdyKey","clientId"}
+        未扫码 -> errcode 5002013016；成功后下发会话 cookie，再走 authorize 换业务会话。
+        """
+        try:
+            data = self.api("POST", "/workbench/api/sso/login/wechat/poll",
+                            {"jdyKey": key, "clientId": ENTITY_ID}) or {}
+        except BridgeError as e:
+            if str(e.code) == self.QR_PENDING:
+                return {"state": "waiting"}
+            raise BridgeError("二维码已失效或登录被取消，请刷新后重试", "QR_EXPIRED", e.payload) from None
+        user = self.logon_user() or {}
+        result = LoginResult(uid=(data or {}).get("uid"), raw_login=data or {})
+        result.raw_corp = self._finish_sso()
+        info = (result.raw_corp or {}).get("corpInfo") or {}
+        result.corp_id = info.get("corpId")
+        result.corp_name = info.get("corpName")
+        result.user_name = info.get("userName")
+        self.login_result = result
+        account = str(user.get("loginAccount") or user.get("userName") or info.get("userName") or "")
+        return {"state": "ok", "account": account}
 
     # ---------- 业务接口 ----------
 

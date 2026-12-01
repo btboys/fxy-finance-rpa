@@ -11,7 +11,7 @@ import time
 
 from fxy_bridge.core.errors import BridgeError, NoCloudService, SessionError
 from fxy_bridge.platforms.jdy.adapter import JdyAdapter
-from fxy_bridge.platforms.jdy.client import login_locked
+from fxy_bridge.platforms.jdy.client import _normalize_data_uri, login_locked
 
 CORPS = [
     {"corpId": 1542594, "corpName": "福清市众志财务科技有限公司", "userId": 5634968,
@@ -95,6 +95,15 @@ class JdyCorpTest(unittest.TestCase):
         self.assertEqual(data["items"], [])
         self.assertEqual(data["reason"], "NO_CLOUD_SERVICE")
         self.assertIn("切换", data["message"])
+
+
+class QrImageTest(unittest.TestCase):
+    def test_二维码图片_mime_归一(self):
+        jpg = "data:image/png;base64,/9j/4AAQSkZJRg=="      # 接口声明 png、实际 jpg
+        png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="
+        self.assertTrue(_normalize_data_uri(jpg).startswith("data:image/jpeg"))
+        self.assertTrue(_normalize_data_uri(png).startswith("data:image/png"))
+        self.assertEqual(_normalize_data_uri("https://x/y.png"), "https://x/y.png")
 
 
 class LoginLockTest(unittest.TestCase):

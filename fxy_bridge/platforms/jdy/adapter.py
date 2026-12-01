@@ -103,7 +103,7 @@ class JdyAdapter(PlatformAdapter):
         name="金蝶精斗云",
         color="#3D7EFF",
         sub="账号授权 · 批量直连导入",
-        supports=("corp",),
+        supports=("corp", "qr"),
         login_fields=(
             LoginField("account", "精斗云账号"),
             LoginField("password", "密码", "password"),
@@ -188,6 +188,22 @@ class JdyAdapter(PlatformAdapter):
         self._services = _services_payload(self.client)
         self._save_cookies()
         return {"corp": _corp_payload(self.client), "services": self._services}
+
+    # ---------- 扫码登录 ----------
+
+    def qr_login_start(self) -> dict:
+        """生成扫码登录二维码（微信扫一扫，绑定金蝶账号即可登录，无需消耗密码次数）。"""
+        return self.client.wechat_qr()
+
+    def qr_login_poll(self, key: str) -> dict:
+        """轮询扫码状态；成功后本适配器即为登录态。"""
+        res = self.client.wechat_qr_poll(key)
+        if res.get("state") != "ok":
+            return res
+        self._account = res.get("account") or None
+        self._services = _services_payload(self.client)
+        self._save_cookies()
+        return {"state": "ok", "corp": _corp_payload(self.client), "services": self._services}
 
     def restore(self) -> dict | None:
         # 1) 先试落盘 cookie

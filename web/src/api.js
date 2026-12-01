@@ -35,6 +35,9 @@ export const api = {
   // 导入编排（平台无关）
   importOne: (d) => post("/api/import", d),
   // 导入失败记录（本地服务端落盘，可二次查阅）
+  // 扫码登录（微信小程序码，免密码、不受密码登录次数限制）
+  platformQr: (id) => post(`/api/platforms/${id}/qr`, {}),
+  platformQrPoll: (id, key) => post(`/api/platforms/${id}/qr-poll`, { key }),
   failures: (id) => req(`/api/failures/${id}`),
   clearFailures: (id, kind) => post(`/api/failures/${id}/clear`, kind ? { kind } : {}),
 };

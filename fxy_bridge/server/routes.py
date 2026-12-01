@@ -6,6 +6,8 @@
     GET  /api/platforms/{id}/accounts       账套列表（含准则自动识别）
     GET  /api/platforms/{id}/corps          多企业列表（能力 corp）
     POST /api/platforms/{id}/corp           切换当前企业（body: userId）
+    POST /api/platforms/{id}/qr             扫码登录取二维码（能力 qr）
+    POST /api/platforms/{id}/qr-poll        轮询扫码状态（body: key）
     GET  /api/platforms/{id}/basedata|vouchers|assets   工作台浏览（按适配器能力）
     POST /api/platforms/{id}/login|logout   来源平台登录/登出
     GET  /api/fxy/me                        纷析云授权态
@@ -20,6 +22,8 @@
 from __future__ import annotations
 
 import re
+import threading
+import time
 from http import HTTPStatus
 
 import requests
@@ -231,6 +235,12 @@ def handle_post(h, path: str) -> bool:
     if action == "corp":
         _platform_switch_corp(h, pid, meta)
         return True
+    if action == "qr":
+        _platform_qr_start(h, pid, meta)
+        return True
+    if action == "qr-poll":
+        _platform_qr_poll(h, pid, meta)
+        return True
     if action == "logout":
         _, sess = h._session()
         if sess:
@@ -272,6 +282,75 @@ def _platform_login(h, pid: str, meta: dict) -> None:
         "me": result,
     }
     h._json(HTTPStatus.OK, result, cookie=cookie)
+
+
+# 扫码登录的临时会话（同一 sid 内保持，扫码成功后转正为平台会话槽）
+_QR_PENDING: dict = {}
+_QR_LOCK = threading.Lock()
+
+
+def _platform_qr_start(h, pid: str, meta: dict) -> None:
+    """生成扫码登录二维码（微信扫码，免密码且不受密码登录次数限制）。"""
+    from .app import COOKIE_NAME, STORE
+
+    if "qr" not in meta.get("supports", ()):
+        h._json(HTTPStatus.NOT_FOUND, {"error": f"平台 {meta['name']} 不支持扫码登录"})
+        return
+    sid, sess = h._session()
+    cookie = None
+    if not sess:
+        sid, sess = STORE.create()
+        cookie = f"{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax"
+    adapter = registry.create(pid)
+    try:
+        data = adapter.qr_login_start()
+    except BridgeError as e:
+        _bridge_error(h, e)
+        return
+    except Exception as e:  # noqa: BLE001
+        h._json(HTTPStatus.BAD_GATEWAY, {"error": f"获取二维码失败：{type(e).__name__}: {e}"})
+        return
+    now = time.time()
+    with _QR_LOCK:
+        for old_sid in [k for k, v in _QR_PENDING.items() if now - v.get("ts", 0) > 600]:
+            _QR_PENDING.pop(old_sid, None)
+        _QR_PENDING[sid] = {"adapter": adapter, "key": data["key"], "pid": pid, "ts": now}
+    h._json(HTTPStatus.OK, {"key": data["key"], "image": data["image"]}, cookie=cookie)
+
+
+def _platform_qr_poll(h, pid: str, meta: dict) -> None:
+    """轮询扫码状态：waiting 原样返回；ok 后把该适配器登记为平台登录态。"""
+    from .app import COOKIE_NAME, STORE
+
+    if "qr" not in meta.get("supports", ()):
+        h._json(HTTPStatus.NOT_FOUND, {"error": f"平台 {meta['name']} 不支持扫码登录"})
+        return
+    sid, sess = h._session()
+    with _QR_LOCK:
+        pending = _QR_PENDING.get(sid or "") if sid else None
+    if not pending or pending.get("pid") != pid:
+        h._json(HTTPStatus.CONFLICT, {"error": "二维码已过期，请重新获取", "code": "QR_EXPIRED"})
+        return
+    key = (h._body() or {}).get("key") or pending["key"]
+    adapter = pending["adapter"]
+    try:
+        with sess["lock"]:
+            result = adapter.qr_login_poll(key)
+    except BridgeError as e:
+        with _QR_LOCK:
+            _QR_PENDING.pop(sid, None)
+        h._json(HTTPStatus.CONFLICT, {"error": str(e), "code": e.code or "QR_EXPIRED"})
+        return
+    except Exception as e:  # noqa: BLE001
+        h._json(HTTPStatus.BAD_GATEWAY, {"error": f"扫码登录失败：{type(e).__name__}: {e}"})
+        return
+    if result.get("state") != "ok":
+        h._json(HTTPStatus.OK, {"state": "waiting"})
+        return
+    with _QR_LOCK:
+        _QR_PENDING.pop(sid, None)
+    sess.setdefault("platforms", {})[pid] = {"adapter": adapter, "account": adapter._account, "me": result}
+    h._json(HTTPStatus.OK, {"state": "ok", **result})
 
 
 def _platform_switch_corp(h, pid: str, meta: dict) -> None:

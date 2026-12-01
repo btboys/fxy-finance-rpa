@@ -137,6 +137,17 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
   const [std, setStd] = useState("SMALL_BUSINESS");
   const [vat, setVat] = useState("SMALL_SCALE");
 
+  // 扫码登录
+  const [qr, setQr] = useState(null);          // {key, image}
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrLoading, setQrLoading] = useState(false);
+  const [qrTries, setQrTries] = useState(0);
+  const qrTriesRef = useRef(0);
+  const qrTimer = useRef(null);
+  useEffect(() => {
+    qrTriesRef.current = qrTries;
+  }, [qrTries]);
+
   // 加载与执行
   const [loading, setLoading] = useState({});
   const [running, setRunning] = useState(false);
@@ -365,11 +376,11 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
             <div>
               <p>{e.message}</p>
               <p style={{ color: "#697386", fontSize: 12, lineHeight: 1.7 }}>
-                1. 打开精斗云网页，用「验证码登录」或「扫码登录」页签进入（密码登录限制不影响这两种方式）；
+                1. 直接在客户端点「微信扫码登录」（微信扫一扫确认即可，免密码、不消耗登录次数）；
                 <br />
-                2. 客户端已有会话仍然可用，不重启即可继续导入；
+                2. 或打开精斗云网页，用「验证码登录」或「扫码登录」页签进入；
                 <br />
-                3. 限制一般 24 小时内自动解除，解除后客户端可再次用密码登录。
+                3. 客户端已有会话仍可继续导入；密码限制一般 24 小时内自动解除。
               </p>
             </div>
           ),
@@ -380,6 +391,70 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
     } finally {
       setLoad("platform", false);
     }
+  };
+
+  /* ---------- 扫码登录（微信小程序码） ---------- */
+
+  const stopQrPoll = () => {
+    if (qrTimer.current) {
+      clearTimeout(qrTimer.current);
+      qrTimer.current = null;
+    }
+  };
+
+  const pollQr = (key) => {
+    stopQrPoll();
+    qrTimer.current = setTimeout(async () => {
+      setQrTries((n) => n + 1);
+      if (qrTriesRef.current >= 75) {
+        stopQrPoll();
+        message.warning("二维码已过期，请刷新后重试");
+        setQr(null);
+        return;
+      }
+      try {
+        const d = await api.platformQrPoll(platform.id, key);
+        if (d.state === "ok") {
+          stopQrPoll();
+          setQrOpen(false);
+          setQr(null);
+          setSess({ corpName: (d.corp && d.corp.corpName) || `${platform.name}已登录`, account: "" });
+          refreshFailures();
+          message.success(`${platform.name}扫码登录成功`);
+          return;
+        }
+        pollQr(key);
+      } catch (e) {
+        stopQrPoll();
+        message.error(e.message);
+        setQr(null); // 失效后提示刷新
+      }
+    }, 2000);
+  };
+
+  const startQrLogin = async () => {
+    setQrLoading(true);
+    setQrOpen(true);
+    setQr(null);
+    setQrTries(0);
+    qrTriesRef.current = 0;
+    stopQrPoll();
+    try {
+      const d = await api.platformQr(platform.id);
+      setQr({ key: d.key, image: d.image });
+      pollQr(d.key);
+    } catch (e) {
+      message.error(e.message);
+      setQrOpen(false);
+    } finally {
+      setQrLoading(false);
+    }
+  };
+
+  const closeQrModal = () => {
+    stopQrPoll();
+    setQrOpen(false);
+    setQr(null);
   };
 
   const switchAccount = () => setSess(null);
@@ -744,14 +819,21 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
                     </button>
                   </div>
                 </div>
-                <label className="check" style={{ marginTop: 2 }}>
-                  <input
-                    type="checkbox"
-                    checked={platForm.remember}
-                    onChange={(e) => setPlatForm((s) => ({ ...s, remember: e.target.checked }))}
-                  />
-                  记住账号密码
-                </label>
+                <div className="login-alt">
+                  <label className="check" style={{ marginTop: 2 }}>
+                    <input
+                      type="checkbox"
+                      checked={platForm.remember}
+                      onChange={(e) => setPlatForm((s) => ({ ...s, remember: e.target.checked }))}
+                    />
+                    记住账号密码
+                  </label>
+                  {(platform.supports || []).includes("qr") ? (
+                    <button type="button" className="btn btn--link" onClick={startQrLogin} disabled={!fxy}>
+                      微信扫码登录
+                    </button>
+                  ) : null}
+                </div>
               </>
             )}
           </section>
@@ -1060,6 +1142,34 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
           )}
         </div>
       </footer>
+
+      <Modal
+        open={qrOpen}
+        onCancel={closeQrModal}
+        footer={null}
+        width={380}
+        centered
+        title={`微信扫码登录 · ${platform.name}`}
+      >
+        <div className="qr-login">
+          <div className="qr-login__box">
+            {qr ? (
+              <img className="qr-login__img" src={qr.image} alt="微信扫码登录二维码" />
+            ) : (
+              <div className="qr-login__placeholder">{qrLoading ? "正在获取二维码…" : "二维码已失效"}</div>
+            )}
+          </div>
+          <p className="qr-login__tip">
+            {qr ? "用微信扫一扫，在小程序里确认登录" : "请点击下方刷新重新获取二维码"}
+          </p>
+          <p className="qr-login__sub">免密码登录，不消耗密码登录次数；二维码约 2 分钟有效</p>
+          <div className="qr-login__actions">
+            <button type="button" className="btn btn--ghost" onClick={startQrLogin} disabled={qrLoading}>
+              {qrLoading ? "获取中…" : "刷新二维码"}
+            </button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={failOpen}

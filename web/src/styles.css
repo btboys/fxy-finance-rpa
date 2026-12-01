@@ -564,6 +564,64 @@ select:focus-visible {
   background: #f9dcdc;
 }
 
+/* ---------- 扫码登录 ---------- */
+
+.login-alt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.qr-login {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0 2px;
+}
+
+.qr-login__box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 224px;
+  height: 224px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: #fff;
+}
+
+.qr-login__img {
+  width: 208px;
+  height: 208px;
+  display: block;
+}
+
+.qr-login__placeholder {
+  font-size: 12.5px;
+  color: var(--sub);
+}
+
+.qr-login__tip {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.qr-login__sub {
+  margin: 0;
+  font-size: 12px;
+  color: var(--sub);
+  text-align: center;
+  line-height: 1.6;
+}
+
+.qr-login__actions {
+  margin-top: 4px;
+}
+
 /* ---------- 导入失败记录 ---------- */
 
 .failbar {

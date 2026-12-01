@@ -33,7 +33,7 @@ class PlatformMeta:
     name: str
     color: str = "#90A4AE"
     sub: str = ""
-    supports: tuple[str, ...] = ()   # 能力标签：corp=支持多企业切换
+    supports: tuple[str, ...] = ()   # 能力标签：corp=多企业切换，qr=扫码登录
     login_fields: tuple[LoginField, ...] = ()
 
     def to_dict(self) -> dict:
@@ -76,6 +76,14 @@ class PlatformAdapter(ABC):
 
     def switch_corp(self, user_id: Any) -> dict:
         """切换到指定企业，返回 {"corp": ..., "services": ...}。"""
+        raise NotImplementedError
+
+    def qr_login_start(self) -> dict:
+        """生成扫码登录二维码 {"key", "image"(data URI)}。仅 supports 含 "qr" 的平台需要实现。"""
+        raise NotImplementedError
+
+    def qr_login_poll(self, key: str) -> dict:
+        """轮询扫码状态 {"state": "waiting"|"ok"}；ok 时返回 {"state","corp","services"}。"""
         raise NotImplementedError
 
     def list_accounts(self) -> dict:

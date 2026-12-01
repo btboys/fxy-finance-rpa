@@ -62,6 +62,16 @@ class FakeJdyClient:
         self.current_user_id = int(user_id)
         return next(c for c in CORPS if c["userId"] == self.current_user_id)
 
+    qr_state = "waiting"
+
+    def wechat_qr(self):
+        return {"key": "qr-key-1", "image": "data:image/jpeg;base64,/9j/4AAQSkZJRg=="}
+
+    def wechat_qr_poll(self, key):
+        if FakeJdyClient.qr_state == "ok":
+            return {"state": "ok", "account": "130****2565"}
+        return {"state": "waiting"}
+
     def services(self, page_size=3, **kw):
         return {"count": 1, "itemList": [{"serviceName": "云会计"}]}
 
@@ -299,6 +309,35 @@ class FxyBridgeTest(unittest.TestCase):
         failures.record("jdy", acct_id="9002", name="账套B", message="模拟失败", code="BAD")
         self.assertGreaterEqual(s.post(base + "/api/failures/jdy/clear", json={}).json()["cleared"], 1)
         self.assertEqual(s.get(base + "/api/failures/jdy").json()["failures"], [])
+
+    def test_扫码登录(self):
+        s = requests.Session()
+        base = self.app_base
+
+        # 获取二维码
+        r = s.post(base + "/api/platforms/jdy/qr")
+        self.assertEqual(r.status_code, 200, r.text)
+        qr = r.json()
+        self.assertEqual(qr["key"], "qr-key-1")
+        self.assertTrue(qr["image"].startswith("data:image/"))
+
+        # 未扫码 -> waiting；扫码确认 -> ok 并建立登录态
+        self.assertEqual(s.post(base + "/api/platforms/jdy/qr-poll", json={"key": qr["key"]}).json()["state"], "waiting")
+        FakeJdyClient.qr_state = "ok"
+        try:
+            r = s.post(base + "/api/platforms/jdy/qr-poll", json={"key": qr["key"]})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(r.json()["state"], "ok")
+            self.assertEqual(r.json()["corp"]["corpName"], "测试企业")
+        finally:
+            FakeJdyClient.qr_state = "waiting"
+
+        # 登录态已生效，且二维码一次性
+        self.assertEqual(s.get(base + "/api/platforms/jdy/accounts").status_code, 200)
+        self.assertEqual(s.post(base + "/api/platforms/jdy/qr-poll", json={"key": qr["key"]}).status_code, 409)
+
+        # 不支持扫码登录的平台返回 404
+        self.assertEqual(s.post(base + "/api/platforms/nmy/qr").status_code, 404)
 
     def test_nginx_api前缀自动探测(self):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeFxyProxied)

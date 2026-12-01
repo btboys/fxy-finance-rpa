@@ -100,6 +100,22 @@ POST /workbench/api/sso/login/accountLogin
 - 成功后 `Set-Cookie`：`jdySessionId`（12h）、`jwt`（12h）、`jdyAvatar`、`jdyProtocol_<hash>`。
 - `twoFactorTipType != 0` → 需要二次验证，纯密码登录不可继续。
 
+### 1.5.1 扫码登录（免密码）
+
+```http
+POST /workbench/api/sso/login/wechat/wxUrl   {}
+→ {"data":{"wxCodeImg":"data:image/jpeg;base64,…","jdyKey":"…"}}
+
+POST /workbench/api/sso/login/wechat/poll    {"jdyKey":"…","clientId":"d1fbd7882005aeef"}
+→ 未扫码: {"errcode":"5002013016","description":"微信扫码登录未完成，请继续等待。"}
+→ 已确认: {"errcode":"0","data":{…}}   // 响应下发 jdySessionId 等会话 cookie，随后走 1.6 换业务会话
+```
+
+- 二维码图片由接口直接下发（**声明 png、实际是 jpg**，按文件头修正 mime 才能稳定渲染）。
+- 金蝶密码登录有账号级风控（同一账号密码登录 20 次/天封禁），扫码登录不占用该次数，也不会因「切换账号/重启」反复消耗。
+- 短信验证码登录（`/sso/sms/vCodelogin`、`/sso/sms/demoteSms`）在浏览器侧被 **Geetest v4 滑动验证码**保护
+  （`gcaptcha4.geetest.com` 下发 slide 图），纯 HTTP 客户端无法自行完成，故未接入；等价的免密入口用扫码登录。
+
 ### 1.6 换取业务会话
 
 ```http
@@ -411,6 +427,8 @@ POST /fa/v1/card/list
 | GET | `/api/platforms/jdy/accounts` | — | `{accounts:{total, items:[{acctId,number,name,year,period,currentPeriod,modifyName,modifyTime,standard}]}}`；产品会话缺失时抛 409 并附 `raw` 服务项；当前企业未开通云会计时返回 `items:[]` + `reason:"NO_CLOUD_SERVICE"` |
 | GET | `/api/platforms/jdy/corps` | — | `{current,corpId,items:[{corpId,corpName,userId,tid,admin,certState,loginTime,current}]}`（按企业去重） |
 | POST | `/api/platforms/jdy/corp` | `{"userId"}` | 切换企业，返回 `{corp,services}`；非法企业 400 `CORP_NOT_FOUND` |
+| POST | `/api/platforms/jdy/qr` | — | `{key, image}` 微信扫码登录小程序码（data URI），免密码 |
+| POST | `/api/platforms/jdy/qr-poll` | `{"key"}` | `{state:"waiting"}`；扫码确认后 `{state:"ok", corp, services}` 并建立登录态；二维码一次性、失效返 409 |
 | POST | `/api/platforms/jdy/logout` | — | 清除精斗云会话槽 |
 
 导入桥接（平台无关）：`POST /api/fxy/login` 授权纷析云账号后，`POST /api/import`
