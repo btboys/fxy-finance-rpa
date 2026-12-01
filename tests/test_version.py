@@ -354,6 +354,19 @@ class ManifestToolTest(unittest.TestCase):
         self.assertEqual(info["provider"], "manifest")
         self.assertTrue(info["hasUpdate"])
 
+    def test_version_files_in_sync(self):
+        """版本号三处必须一致，否则发布出去的包与 tag 会对不上。"""
+        import re
+        from fxy_bridge import __version__ as current
+
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        pyproject = re.search(r'^version = "([^"]+)"',
+                              open(os.path.join(root, "pyproject.toml"), encoding="utf-8").read(),
+                              re.M).group(1)
+        package = json.load(open(os.path.join(root, "web", "package.json"), encoding="utf-8"))["version"]
+        self.assertEqual(current, pyproject)
+        self.assertEqual(current, package)
+
     def test_default_manifest_is_main_domain(self):
         self.assertEqual(version.DEFAULT_MANIFEST,
                          "https://f3.fenxi365.com/download/latest.json")
