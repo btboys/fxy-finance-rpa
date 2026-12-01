@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
-  Alert, Button, Card, Form, Input, Modal, Select, Space, Steps, Switch, Table, Tag, Typography, message,
+  Alert, Button, Card, Col, Form, Input, Modal, Row, Select, Space, Steps, Switch, Table, Tag, Typography, message,
 } from "antd";
 import { api } from "./api.js";
 import { BRAND } from "./brand.js";
@@ -271,27 +271,49 @@ export default function ImportFlow({ platform, onBack }) {
       </Card>
 
       <Card size="small" title="3 · 选择账套批量导入">
-        <Space wrap style={{ marginBottom: 12 }}>
-          <Input.Search placeholder="检索账套名称或ID" allowClear style={{ width: 220 }}
-                        value={keyword} onChange={(e) => setKeyword(e.target.value)} disabled={running} />
-          <span>仅看未导入</span>
-          <Switch checked={onlyPending} onChange={setOnlyPending} disabled={running} size="small" />
-          {accounts.length > 0 && (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              共 {accounts.length} 个账套 · 已导入 {importedCount} · 当前显示 {filteredAccounts.length}
-            </Typography.Text>
-          )}
-          <span>默认准则（未识别时）</span>
-          <Select value={std} onChange={(v) => {
-                  setStd(v);
-                  setRowStd((s) => Object.fromEntries(Object.entries(s).map(([k, old]) => [k, stdAuto[k] === false ? old : v])));
-                }} style={{ width: 260 }} disabled={running}
-                  options={STANDARDS.map(([value, label]) => ({ value, label }))} />
-          <span>纳税人类型</span>
-          <Select value={vat} onChange={setVat} style={{ width: 140 }} disabled={running}
-                  options={[{ value: "SMALL_SCALE", label: "小规模纳税人" }, { value: "COMMONLY", label: "一般纳税人" }]} />
-          <Button onClick={loadAccounts} loading={loading.acct} disabled={!sess}>重新加载账套</Button>
-        </Space>
+        {/* 工具栏：上行筛选，下行导入参数与操作，避免超宽折行 */}
+        <Row gutter={[12, 8]} align="middle" style={{ marginBottom: 12 }}>
+          <Col flex="none">
+            <Input.Search placeholder="检索账套名称或ID" allowClear style={{ width: 240 }}
+                          value={keyword} onChange={(e) => setKeyword(e.target.value)} disabled={running} />
+          </Col>
+          <Col flex="none">
+            <Space size={6}>
+              <Switch checked={onlyPending} onChange={setOnlyPending} disabled={running} size="small" />
+              <span style={{ whiteSpace: "nowrap" }}>仅看未导入</span>
+            </Space>
+          </Col>
+          <Col flex="auto" style={{ textAlign: "right" }}>
+            {accounts.length > 0 && (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                共 {accounts.length} 个 · 已导入 {importedCount} · 显示 {filteredAccounts.length}
+              </Typography.Text>
+            )}
+          </Col>
+        </Row>
+
+        <Row gutter={[12, 8]} align="middle" style={{ marginBottom: 12 }}>
+          <Col flex="none">
+            <Space size={6}>
+              <span style={{ whiteSpace: "nowrap" }}>默认准则</span>
+              <Select value={std} onChange={(v) => {
+                      setStd(v);
+                      setRowStd((s) => Object.fromEntries(Object.entries(s).map(([k, old]) => [k, stdAuto[k] === false ? old : v])));
+                    }} style={{ width: 240 }} disabled={running}
+                      options={STANDARDS.map(([value, label]) => ({ value, label }))} />
+            </Space>
+          </Col>
+          <Col flex="none">
+            <Space size={6}>
+              <span style={{ whiteSpace: "nowrap" }}>纳税人类型</span>
+              <Select value={vat} onChange={setVat} style={{ width: 140 }} disabled={running}
+                      options={[{ value: "SMALL_SCALE", label: "小规模纳税人" }, { value: "COMMONLY", label: "一般纳税人" }]} />
+            </Space>
+          </Col>
+          <Col flex="auto" style={{ textAlign: "right" }}>
+            <Button onClick={loadAccounts} loading={loading.acct} disabled={!sess}>重新加载账套</Button>
+          </Col>
+        </Row>
 
         {accounts.length > 0 && (
           <>
@@ -313,7 +335,10 @@ export default function ImportFlow({ platform, onBack }) {
           </>
         )}
         {accounts.length === 0 && (
-          <Alert type="info" showIcon message="完成上方两步后点击「加载账套」。" />
+          <Alert
+            type="info" showIcon
+            message={sess ? "正在加载账套…（也可点击右上角「重新加载账套」）" : "完成上方两步后，账套列表会自动加载。"}
+          />
         )}
       </Card>
     </>
