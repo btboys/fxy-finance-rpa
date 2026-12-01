@@ -69,6 +69,10 @@ POST /api/import                        单账套导入 {platform, acctId, compa
 
 错误语义：`401` 未登录 · `409` 产品会话失效/二次验证 · `502` 上游错误 · `404` 平台/能力不可用。
 
+导入失败记录：`POST /api/import` 失败时写入 `<数据目录>/import-failures.json`（同账套只留最新一条，
+成功导入自动移除），`GET /api/failures/{platform}` 供客户端随时复查，`POST /api/failures/{platform}/clear` 清空。
+原因：失败提示是瞬时 toast，且桌面端每次启动端口不同，localStorage 按 origin 隔离无法跨重启保留。
+
 会话：`HttpOnly` cookie `fxy_sid` → 内存会话 `{fxy: FxyClient|None, platforms: {id: slot}, lock}`；
 启动时 `restore_session()` 用落盘 cookie 恢复各 session 平台登录态。
 

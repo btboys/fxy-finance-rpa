@@ -34,4 +34,7 @@ export const api = {
   fxyLogout: () => post("/api/fxy/logout", {}),
   // 导入编排（平台无关）
   importOne: (d) => post("/api/import", d),
+  // 导入失败记录（本地服务端落盘，可二次查阅）
+  failures: (id) => req(`/api/failures/${id}`),
+  clearFailures: (id) => post(`/api/failures/${id}/clear`, {}),
 };

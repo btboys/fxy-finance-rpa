@@ -78,12 +78,33 @@ function Switch({ checked, onChange, disabled, label }) {
   );
 }
 
-function StatusCell({ st }) {
+function StatusCell({ st, onFailDetail }) {
   if (!st) return <Tag tone="gray" dot>等待</Tag>;
   if (st.state === "run") return <Tag tone="blue" dot>导入中…</Tag>;
   if (st.state === "ok") return <Tag tone="green" dot>成功</Tag>;
-  if (st.state === "fail") return <Tag tone="red" dot title={st.msg}>失败</Tag>;
+  if (st.state === "fail") {
+    return (
+      <button
+        type="button"
+        className="tag tag--red tag--clickable"
+        title={st.msg || "查看失败详情"}
+        onClick={() => onFailDetail && onFailDetail()}
+      >
+        <span className="tag__dot" />
+        失败
+      </button>
+    );
+  }
   return <Tag tone="gray" dot>等待</Tag>;
+}
+
+function fmtTime(at) {
+  if (!at) return "";
+  try {
+    return new Date(at).toLocaleString("zh-CN", { hour12: false });
+  } catch {
+    return "";
+  }
 }
 
 /* ---------------- 主组件 ---------------- */
@@ -120,6 +141,36 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
   const [loading, setLoading] = useState({});
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(null);
+
+  // 导入失败记录：本地服务端落盘（跨重启/跨端口保留），可随时二次查阅
+  const [failures, setFailures] = useState([]);
+  const [failOpen, setFailOpen] = useState(false);
+
+  const refreshFailures = useCallback(() => {
+    api
+      .failures(platform.id)
+      .then((d) => setFailures(d.failures || []))
+      .catch(() => {});
+  }, [platform.id]);
+
+  const clearFailures = () => {
+    api
+      .clearFailures(platform.id)
+      .then(() => setFailures([]))
+      .catch((e) => message.error(e.message));
+  };
+
+  const copyFailures = () => {
+    const text = failures
+      .map((f) => `${f.name || f.acctId}\t${fmtTime(f.at)}\t${f.msg}`)
+      .join("\n");
+    if (navigator.clipboard && text) {
+      navigator.clipboard.writeText(text).then(
+        () => message.success("失败详情已复制"),
+        () => message.error("复制失败，请手动选择文本")
+      );
+    }
+  };
 
   // 多企业（精斗云等）：当前企业切换
   const supportsCorp = (platform.supports || []).includes("corp");
@@ -229,6 +280,7 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
     setCorps([]);
     setAcctNotice(null);
     setCorpPick(null);
+    setFailOpen(false);
     setSelected([]);
     setStatus({});
     setProgress(null);
@@ -254,7 +306,8 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
           .catch(() => setSess({ corpName: `${platform.name}已登录` }));
       })
       .catch(() => setSess(null));
-  }, [platform.id, platform.name]);
+    refreshFailures();
+  }, [platform.id, platform.name, refreshFailures]);
 
   /* ---------- 授权与登录 ---------- */
 
@@ -368,9 +421,11 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
         if (d && d.balanceWarning) message.warning(d.balanceWarning, 8);
         done += 1;
         setStatus((s) => ({ ...s, [a.acctId]: { state: "ok" } }));
+        refreshFailures();
       } catch (e) {
         fail += 1;
         setStatus((s) => ({ ...s, [a.acctId]: { state: "fail", msg: e.message } }));
+        refreshFailures();   // 失败记录由服务端落盘，这里只做刷新
         if (e.code === "SESSION_EXPIRED" || e.status === 401) {
           aborted = e;
           break;
@@ -743,6 +798,24 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
         ) : null}
       </div>
 
+      {/* 导入失败记录：常驻可复查（不随 toast 消失） */}
+      {failures.length > 0 ? (
+        <div className="app__inner failbar" role="status">
+          <span className="failbar__dot" aria-hidden="true" />
+          <span className="failbar__text">
+            导入失败 <b>{failures.length}</b> 个账套
+            {failures[0] && failures[0].at ? <span className="failbar__time">· 最近 {fmtTime(failures[0].at)}</span> : null}
+          </span>
+          <span className="topbar__spacer" />
+          <button type="button" className="btn btn--link" onClick={() => setFailOpen(true)}>
+            查看失败详情
+          </button>
+          <button type="button" className="btn btn--link btn--muted" onClick={clearFailures}>
+            清空记录
+          </button>
+        </div>
+      ) : null}
+
       {/* 账套表格 */}
       <div className="app__inner table-area">
         <div className="table-card">
@@ -874,7 +947,11 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
                           />
                         </td>
                         <td>
-                          {r.imported ? <Tag tone="gray">不参与</Tag> : <StatusCell st={st} />}
+                          {r.imported ? (
+                            <Tag tone="gray">不参与</Tag>
+                          ) : (
+                            <StatusCell st={st} onFailDetail={() => setFailOpen(true)} />
+                          )}
                         </td>
                       </tr>
                     );
@@ -942,6 +1019,44 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
           )}
         </div>
       </footer>
+
+      <Modal
+        open={failOpen}
+        onCancel={() => setFailOpen(false)}
+        footer={null}
+        width={640}
+        title={`导入失败记录（${failures.length}）`}
+        styles={{ body: { paddingTop: 8 } }}
+      >
+        <div className="fail-list">
+          {failures.map((f) => (
+            <div className="fail-item" key={`${f.acctId}-${f.at}`}>
+              <div className="fail-item__head">
+                <b>{f.name || f.acctId}</b>
+                <span className="fail-item__id">ID {f.acctId}</span>
+                {f.code ? <Tag tone="gray">{f.code}</Tag> : null}
+                <span className="fail-item__time">{fmtTime(f.at)}</span>
+              </div>
+              <div className="fail-item__msg">{f.msg}</div>
+            </div>
+          ))}
+        </div>
+        <div className="fail-actions">
+          <button type="button" className="btn btn--ghost" onClick={copyFailures}>
+            复制全部
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            onClick={() => {
+              clearFailures();
+              setFailOpen(false);
+            }}
+          >
+            清空记录
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }

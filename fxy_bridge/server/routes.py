@@ -11,6 +11,8 @@
     GET  /api/fxy/me                        纷析云授权态
     POST /api/fxy/login|logout              纷析云授权/解除
     POST /api/import                        批量导入单账套（platform + acctId + companyName + ...）
+    GET  /api/failures/{platform}           导入失败记录（本地落盘，可二次查阅）
+    POST /api/failures/{platform}/clear     清空该平台失败记录
 
 错误语义：未登录 401 · 产品会话失效 409 · 上游错误 502 · 能力不支持 404。
 """
@@ -22,11 +24,13 @@ from http import HTTPStatus
 
 import requests
 
+from ..core import failures
 from ..core.errors import BridgeError, SessionError, TwoFactorRequired
 from ..fxy.client import FxyClient
 from ..platforms import registry
 
 _PLATFORM_ROUTE = re.compile(r"^/api/platforms/([a-z0-9_-]+)(?:/([a-z-]+))?$")
+_FAILURES_ROUTE = re.compile(r"^/api/failures/([a-z0-9_-]+)(/clear)?$")
 
 
 def _platform_meta(platform_id: str) -> dict | None:
@@ -64,6 +68,11 @@ def handle_get(h, path: str) -> bool:
 
     if path == "/api/platforms":
         h._json(HTTPStatus.OK, {"platforms": registry.list_platforms()})
+        return True
+
+    fm = _FAILURES_ROUTE.match(path)
+    if fm and not fm.group(2):
+        h._json(HTTPStatus.OK, {"failures": failures.load(fm.group(1))})
         return True
 
     if path == "/api/fxy/me":
@@ -196,6 +205,11 @@ def handle_post(h, path: str) -> bool:
         _import(h)
         return True
 
+    fm = _FAILURES_ROUTE.match(path)
+    if fm and fm.group(2):
+        h._json(HTTPStatus.OK, {"cleared": failures.clear(fm.group(1))})
+        return True
+
     m = _PLATFORM_ROUTE.match(path)
     if not m:
         return False
@@ -310,10 +324,18 @@ def _import(h) -> None:
     if not data.get("acctId") or not data.get("companyName"):
         h._json(HTTPStatus.BAD_REQUEST, {"error": "缺少账套或单位名称"})
         return
+    acct_id = str(data["acctId"])
+    acct_name = str(data.get("companyName") or acct_id).strip()
+
+    def fail(status, message: str, code: str = "") -> None:
+        """失败响应 + 落盘失败记录（前端可事后查阅）。"""
+        failures.record(pid, acct_id=acct_id, name=acct_name, message=message, code=code)
+        h._json(status, {"error": message, "code": code or None})
+
     adapter = slot["adapter"]
     try:
         with sess["lock"]:
-            ledger = adapter.fetch_ledger(str(data["acctId"]))
+            ledger = adapter.fetch_ledger(acct_id)
     except SessionError as e:
         # 来源平台会话失效（如柠檬云单会话被其他端顶掉）：清掉本地平台会话槽（含启动恢复的会话），
         # 前端据此引导重新登录，避免回退到旧槽继续返回已失效的登录态
@@ -321,34 +343,38 @@ def _import(h) -> None:
         restored = STORE.get(STORE.restored_sid) if STORE.restored_sid else None
         if restored:
             restored.setdefault("platforms", {}).pop(pid, None)
+        code = e.code or "SESSION_EXPIRED"
+        failures.record(pid, acct_id=acct_id, name=acct_name,
+                        message=str(e), code=code)
         h._json(HTTPStatus.UNAUTHORIZED, {
             "error": str(e),
-            "code": e.code or "SESSION_EXPIRED",
+            "code": code,
             "relogin": pid,
         })
         return
     except BridgeError as e:
-        h._json(HTTPStatus.BAD_GATEWAY, {"error": f"{meta['name']}数据拉取失败：{e}"})
+        fail(HTTPStatus.BAD_GATEWAY, f"{meta['name']}数据拉取失败：{e}", e.code or "")
         return
     except Exception as e:  # noqa: BLE001 - 适配器异常统一 502，不断连接
-        h._json(HTTPStatus.BAD_GATEWAY, {"error": f"{meta['name']}数据拉取失败：{type(e).__name__}: {e}"})
+        fail(HTTPStatus.BAD_GATEWAY, f"{meta['name']}数据拉取失败：{type(e).__name__}: {e}")
         return
     try:
         payload = adapter.build_payload(ledger, data)
     except BridgeError as e:
-        h._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
+        fail(HTTPStatus.BAD_GATEWAY, str(e), e.code or "")
         return
     except Exception as e:  # noqa: BLE001
-        h._json(HTTPStatus.BAD_GATEWAY, {"error": f"{meta['name']}数据清洗失败：{type(e).__name__}: {e}"})
+        fail(HTTPStatus.BAD_GATEWAY, f"{meta['name']}数据清洗失败：{type(e).__name__}: {e}")
         return
     try:
         fxy.push(payload)
     except BridgeError as e:
-        h._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
+        fail(HTTPStatus.BAD_GATEWAY, str(e), e.code or "")
         return
     except requests.RequestException as e:
-        h._json(HTTPStatus.BAD_GATEWAY, {"error": f"连接纷析云失败：{e}"})
+        fail(HTTPStatus.BAD_GATEWAY, f"连接纷析云失败：{e}")
         return
+    failures.drop(pid, acct_id)
     h._json(HTTPStatus.OK, {
         "ok": True,
         "subjects": len(payload.subjects),

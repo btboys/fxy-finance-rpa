@@ -83,7 +83,11 @@ class FakeJdyClient:
             return {"rows": []}
         return {}
 
+    vouchers_empty = False
+
     def vouchers(self, from_period, to_period, page=1, page_size=50):
+        if FakeJdyClient.vouchers_empty:
+            return {"rows": [], "totalPage": 1}
         return {"rows": [JDY_VOUCHER_ROW], "totalPage": 1}
 
     def finance_balances(self):
@@ -252,6 +256,42 @@ class FxyBridgeTest(unittest.TestCase):
         self.assertEqual(r.json()["corp"]["corpName"], "无服务企业")
         self.assertEqual(s.get(base + "/api/platforms/jdy/me").json()["corp"]["corpName"], "无服务企业")
         self.assertEqual(s.get(base + "/api/platforms/jdy/corps").json()["current"], 22)
+
+    def test_导入失败记录可二次查阅(self):
+        s = requests.Session()
+        base = self.app_base
+        s.post(base + "/api/platforms/jdy/login", json={"account": "jdy-user", "password": "jdy-pwd"})
+        s.post(base + "/api/fxy/login", json={
+            "baseUrl": self.fxy_base, "mobile": "13800000000", "password": "pwd"})
+        s.post(base + "/api/failures/jdy/clear", json={})
+
+        # 空凭证 -> 导入失败，并落失败记录
+        FakeJdyClient.vouchers_empty = True
+        try:
+            r = s.post(base + "/api/import", json={
+                "platform": "jdy", "acctId": "9001", "companyName": "账套A"})
+            self.assertEqual(r.status_code, 502, r.text)
+            self.assertEqual(r.json()["code"], "EMPTY_VOUCHERS")
+
+            items = s.get(base + "/api/failures/jdy").json()["failures"]
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["acctId"], "9001")
+            self.assertEqual(items[0]["name"], "账套A")
+            self.assertIn("没有任何凭证", items[0]["msg"])
+        finally:
+            FakeJdyClient.vouchers_empty = False
+
+        # 重新导入成功 -> 该账套失败记录自动移除
+        r = s.post(base + "/api/import", json={
+            "platform": "jdy", "acctId": "9001", "companyName": "账套A"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(s.get(base + "/api/failures/jdy").json()["failures"], [])
+
+        # 清空接口
+        from fxy_bridge.core import failures
+        failures.record("jdy", acct_id="9002", name="账套B", message="模拟失败", code="BAD")
+        self.assertGreaterEqual(s.post(base + "/api/failures/jdy/clear", json={}).json()["cleared"], 1)
+        self.assertEqual(s.get(base + "/api/failures/jdy").json()["failures"], [])
 
     def test_nginx_api前缀自动探测(self):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeFxyProxied)
