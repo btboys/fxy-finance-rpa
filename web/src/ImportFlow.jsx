@@ -161,25 +161,26 @@ export default function ImportFlow({ platform, onBack }) {
 
   const columns = [
     {
-      title: `${platform.name}账套`, dataIndex: "name",
+      title: `${platform.name}账套`, dataIndex: "name", width: 280,
       render: (v, r) => (
-        <>
-          {v} <Typography.Text type="secondary" style={{ fontSize: 11 }}>{r.acctId}</Typography.Text>
-          {r.imported && <Tag color="success" style={{ marginLeft: 6 }}>已导入</Tag>}
-        </>
+        <div>
+          <div style={{ whiteSpace: "normal", wordBreak: "break-all" }}>
+            {v}
+            {r.imported && <Tag color="success" style={{ marginLeft: 6 }}>已导入</Tag>}
+          </div>
+          <Typography.Text type="secondary" style={{ fontSize: 11 }}>{r.acctId}</Typography.Text>
+        </div>
       ),
     },
     {
-      title: "导入状态", width: 160,
+      title: "比对结果", width: 130,
       render: (_, r) => (r.imported
-        ? <Typography.Text type="secondary" style={{ fontSize: 12 }} title={r.importedAs}>
-            已于{BRAND}存在{r.importedAs && r.importedAs !== r.name ? `：${r.importedAs}` : ""}
-          </Typography.Text>
+        ? <Tag color="success" title={r.importedAs}>已导入</Tag>
         : <Tag>未导入</Tag>),
     },
-    { title: "当前期间", dataIndex: "currentPeriod", width: 90 },
+    { title: "当前期间", dataIndex: "currentPeriod", width: 100 },
     {
-      title: "会计准则（自动匹配，可改）", width: 210,
+      title: "会计准则（自动匹配，可改）", width: 230,
       render: (_, r) => (
         <Select size="small" value={rowStd[r.acctId] || std} disabled={running} style={{ width: "100%" }}
                 options={STANDARDS.map(([value, label]) => ({ value, label }))}
@@ -319,6 +320,7 @@ export default function ImportFlow({ platform, onBack }) {
           <>
             <Table
               size="small" rowKey="acctId" columns={columns} dataSource={filteredAccounts} pagination={false}
+              scroll={{ x: 1100 }} tableLayout="fixed"
               rowSelection={{
                 selectedRowKeys: selected, onChange: setSelected,
                 getCheckboxProps: () => ({ disabled: running }),
