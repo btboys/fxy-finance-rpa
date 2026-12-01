@@ -65,6 +65,32 @@ class NmyMapperTest(unittest.TestCase):
         self.assertEqual(out[1]["贷方金额"], 100.0)
         self.assertEqual(out[0]["制单人"], "柯清华")
 
+    def test_凭证字含分隔符时折叠并保证编号唯一(self):
+        """柠檬云自定义凭证字可含「-」（如 记-果汁），服务端按「字-编号」拆分会崩。"""
+        rows = [
+            {"vgName": "记-果汁", "vnum": 1, "vdate": "2019/9/30 0:00:00", "voucherLines": [
+                {"asubName": "1001 库存现金", "description": "", "debit": 10.0, "credit": 0.0}]},
+            {"vgName": "记-果汁", "vnum": 2, "vdate": "2019/9/30 0:00:00", "voucherLines": [
+                {"asubName": "1001 库存现金", "description": "", "debit": 20.0, "credit": 0.0}]},
+        ]
+        out = clean_vouchers(rows)
+        self.assertEqual([r["凭证字号"] for r in out], ["记果汁-1", "记果汁-2"])
+        # 服务端口径：按 "-" 拆分后第二段必须是数字
+        self.assertTrue(all(r["凭证字号"].split("-")[1].isdigit() for r in out))
+
+        # 编号缺失/重复时按同字同日期顺序补号
+        dup = [
+            {"vgName": "记", "vnum": 7, "vdate": "2020/1/31 0:00:00", "voucherLines": [
+                {"asubName": "1001 库存现金", "description": "", "debit": 1.0, "credit": 0.0}]},
+            {"vgName": "记", "vnum": 7, "vdate": "2020/1/31 0:00:00", "voucherLines": [
+                {"asubName": "1001 库存现金", "description": "", "debit": 1.0, "credit": 0.0}]},
+            {"vgName": "记", "vnum": None, "vdate": "2020/1/31 0:00:00", "voucherLines": [
+                {"asubName": "1001 库存现金", "description": "", "debit": 1.0, "credit": 0.0}]},
+        ]
+        codes = [r["凭证字号"] for r in clean_vouchers(dup)]
+        self.assertEqual(codes, ["记-7", "记-8", "记-9"])
+        self.assertEqual(len(set(codes)), 3)
+
     def test_辅助核算分录重建(self):
         row = {"vgName": "记", "vnum": 3, "vdate": "2018/7/31 0:00:00", "preparedBy": "u", "approvedBy": "",
                "voucherLines": [{"asubCode": "122102", "assistingAccounting": 1, "aacode": "25",

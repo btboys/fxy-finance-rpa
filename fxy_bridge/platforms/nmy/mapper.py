@@ -94,6 +94,25 @@ def _date(text: str) -> str:
     return str(text or "").split(" ")[0].replace("/", "-")
 
 
+_WORD_SEP = re.compile(r"[\s\-_—－·]+")
+
+
+def _voucher_tag(row: dict) -> tuple[str, int]:
+    """柠檬云凭证行 -> (凭证字, 凭证号)。
+
+    服务端 VoucherJdyImportVo.getWord()/getCode() 固定按「字-编号」拆分（split("-")），
+    而柠檬云凭证字允许自带分隔符（如「记-果汁」），直接拼成「记-果汁-1」会让服务端
+    把「果汁」当编号 parseInt 崩溃。故折叠凭证字里的分隔符：记-果汁 -> 记果汁，
+    编号非数字时同字同日期顺序补号，保证 (日期, 字, 编号) 唯一。
+    """
+    name = _WORD_SEP.sub("", str(row.get("vgName") or "").strip()) or "记"
+    try:
+        code = int(str(row.get("vnum")).strip())
+    except (TypeError, ValueError):
+        code = 0
+    return name, code
+
+
 def clean_vouchers(rows: list[dict], aux_by_id: dict | None = None,
                    subject_categories: dict | None = None) -> list[dict]:
     """柠檬云凭证行（含 voucherLines 分录）-> 每分录一行的导入凭证字段。
@@ -105,14 +124,20 @@ def clean_vouchers(rows: list[dict], aux_by_id: dict | None = None,
     服务端要求辅助编码在科目编码侧（code_auxCode name_auxName），按档案重建。
     """
     out = []
+    used: dict[tuple[str, str], set[int]] = {}
     for row in rows:
-        word = f"{row.get('vgName') or '记'}-{row.get('vnum')}"
+        word, code = _voucher_tag(row)
         date = _date(row.get("vdate"))
+        codes = used.setdefault((word, date), set())
+        if code <= 0 or code in codes:
+            code = (max(codes) + 1) if codes else 1
+        codes.add(code)
+        voucher_no = f"{word}-{code}"
         for line in row.get("voucherLines") or []:
             debit = line.get("debit") or 0
             credit = line.get("credit") or 0
             vo = {
-                "凭证字号": word,
+                "凭证字号": voucher_no,
                 "日期": date,
                 "摘要": line.get("description") or "",
                 "科目": _subject_title(line, aux_by_id, subject_categories),

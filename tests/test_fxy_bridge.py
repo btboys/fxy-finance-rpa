@@ -271,5 +271,17 @@ class FxyBridgeTest(unittest.TestCase):
             srv.shutdown()
 
 
+class VoucherNoTest(unittest.TestCase):
+    """凭证字号归一：服务端按「字-编号」拆分，上游自定义字自带 "-" 时需折叠。"""
+
+    def test_凭证字号归一(self):
+        from fxy_bridge.platforms.jdy.mapper import _voucher_no
+
+        self.assertEqual(_voucher_no("记-1"), "记-1")
+        self.assertEqual(_voucher_no("记-果汁-12"), "记果汁-12")
+        self.assertEqual(_voucher_no("1"), "记-1")
+        self.assertEqual(_voucher_no(""), "")
+
+
 if __name__ == "__main__":
     unittest.main()

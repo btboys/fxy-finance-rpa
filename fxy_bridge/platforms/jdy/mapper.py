@@ -6,6 +6,21 @@
 """
 from __future__ import annotations
 
+import re
+
+
+def _voucher_no(value) -> str:
+    """凭证字号归一为「字-编号」：服务端 VoucherJdyImportVo 固定按 "-" 拆分并 parseInt 编号，
+    上游字号自带 "-"（如柠檬云/精斗云自定义凭证字）时必须折叠，避免编号被解析成文本。"""
+    text = str(value or "").strip()
+    head, sep, tail = text.rpartition("-")
+    if sep and tail.isdigit():
+        word = re.sub(r"[\s\-_—－·]+", "", head) or "记"
+        return f"{word}-{tail}"
+    if text.isdigit():
+        return f"记-{text}"
+    return text
+
 
 def clean_subjects(accounts: list[dict], class_name_by_id: dict[str, str]) -> list[dict]:
     """科目行 -> 导入科目字段。class_name_by_id：辅助核算类别 id -> 名称。"""
@@ -48,7 +63,7 @@ def clean_vouchers(rows: list[dict]) -> list[dict]:
             except ValueError:
                 amount = None
             vo = {
-                "凭证字号": row.get("voucherNo"),
+                "凭证字号": _voucher_no(row.get("voucherNo")),
                 "日期": row.get("date"),
                 "摘要": row.get("explanation"),
                 "科目": entry.get("accountName"),
