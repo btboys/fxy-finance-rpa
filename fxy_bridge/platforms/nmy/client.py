@@ -205,6 +205,11 @@ class NmyClient:
     def subjects(self) -> list:
         return self.api("GET", "/api/AccountSubject/List", params={"showDisabled": "true"}) or []
 
+    def initial_balances(self) -> list:
+        """期初余额全量（type=0 全部类别）：data.items，含 initial/debit/credit 等字段。"""
+        data = self.api("GET", "/api/InitialBalance/List", params={"type": 0, "searchInfo": ""}) or {}
+        return data.get("items") or []
+
     def vouchers(self, period_start: int, period_end: int, page: int = 1, page_size: int = VOUCHER_PAGE_SIZE) -> dict:
         """凭证分页：periodStart/End 为期间 pid（GetPeriodList），返回 {data: [凭证], count}。"""
         return self.api(

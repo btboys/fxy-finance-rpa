@@ -96,6 +96,19 @@ GET /api/Voucher/PagingList?periodStart=<pid>&periodEnd=<pid>&pageIndex=1&pageSi
 
 `approvalStatus=0` 为全部（含未审核）。翻页至累计行数 ≥ count。
 
+## 5.1 期初余额
+
+```
+GET /api/InitialBalance/List?type=0&searchInfo=
+→ data: {items: [科目余额行], isJanuary, ...}
+
+行: {asubCode, asubName, direction, isLeafNode, initial(期初本位币), initialQut(数量),
+     initialFC(原币), debit(本年累计借方), credit(本年累计贷方), forency(币别), total, ...}
+```
+
+type：0 全部 / 1 资产 / 2 负债 / 4 权益 / 5 成本 / 6 损益。
+清洗只取末级（isLeafNode）且非零行；父级余额由服务端汇总。
+
 ## 6. 清洗映射（-> /sync/jdy/push 口径）
 
 | 导入字段 | 柠檬云来源 |
@@ -111,7 +124,11 @@ GET /api/Voucher/PagingList?periodStart=<pid>&periodEnd=<pid>&pageIndex=1&pageSi
 | vouchers.digest / subjectTitle | 分录 description / asubName |
 | vouchers.makingPeople / auditor | preparedBy / approvedBy |
 | vouchers.debitAmount / creditAmount | 分录 debit / credit（每分录一行） |
+| balances.beginBalance / yearTotalDebit / yearTotalCredit | 期初行 initial / debit / credit（末级非零行） |
 | accountStandard | 账套 accountingStandard + subAccountingStandard 映射（自动匹配优先） |
+
+凭证键名为服务端 `VoucherJdyImportVo` 的 @Alias 中文口径（凭证字号/日期/摘要/科目/制单人/审核人/借方金额/贷方金额）；
+科目与期初 VO 无 @Alias，用英文字段名。
 
 ## 7. 已知限制
 

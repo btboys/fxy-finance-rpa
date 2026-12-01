@@ -13,7 +13,7 @@ from ...core.errors import BridgeError
 from ...core.model import ImportPayload
 from ..base import LoginField, PlatformAdapter, PlatformMeta
 from .client import NmyClient
-from .mapper import clean_subjects, clean_vouchers, load_all_vouchers, map_standard
+from .mapper import clean_balances, clean_subjects, clean_vouchers, load_all_vouchers, map_standard
 
 DEFAULT_TOKEN_FILE = os.path.expanduser("~/.fxy-bridge/nmy-token.json")
 
@@ -122,6 +122,7 @@ class NmyAdapter(PlatformAdapter):
             raise BridgeError("柠檬云账套期间为空，无法导入")
         subjects = self.client.subjects()
         vouchers = load_all_vouchers(self.client, periods[0]["pid"], periods[-1]["pid"])
+        balances = self.client.initial_balances()
         standard = info.get("accountStandard") or info.get("accountingStandard")
         if standard is None:
             entry = next((a for a in self._account_list if str(a.get("asid")) == str(acct_id)), None)
@@ -131,6 +132,7 @@ class NmyAdapter(PlatformAdapter):
             "periods": periods,
             "subjects": subjects,
             "vouchers": vouchers,
+            "balances": balances,
             "account_standard": standard,
             "sub_standard": info.get("subAccountingStandard"),
         }
@@ -148,6 +150,7 @@ class NmyAdapter(PlatformAdapter):
             company_name=opts["companyName"],
             subjects=subjects,
             vouchers=vouchers,
+            balances=clean_balances(ledger.get("balances") or []),
             vat_type=opts.get("vatType") or "SMALL_SCALE",
             account_standard=standard,
         )

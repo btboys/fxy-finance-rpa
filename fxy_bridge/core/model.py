@@ -14,6 +14,7 @@ class ImportPayload:
     company_name: str
     subjects: list[dict] = field(default_factory=list)
     vouchers: list[dict] = field(default_factory=list)
+    balances: list[dict] = field(default_factory=list)
     vat_type: str = "SMALL_SCALE"
     account_standard: str = "SMALL_BUSINESS"
 
@@ -24,4 +25,5 @@ class ImportPayload:
             "accountStandard": self.account_standard,
             "subjects": self.subjects,
             "vouchers": self.vouchers,
+            "balances": self.balances,
         }

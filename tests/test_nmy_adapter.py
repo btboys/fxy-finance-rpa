@@ -11,7 +11,7 @@ import requests
 
 from fxy_bridge.platforms import registry
 from fxy_bridge.platforms.nmy.adapter import NmyAdapter
-from fxy_bridge.platforms.nmy.mapper import clean_subjects, clean_vouchers, map_standard
+from fxy_bridge.platforms.nmy.mapper import clean_balances, clean_subjects, clean_vouchers, map_standard
 from fxy_bridge.server import app
 
 PUSHED = []
@@ -68,6 +68,23 @@ class NmyMapperTest(unittest.TestCase):
         self.assertIsNone(map_standard(7))  # 农村集体经济组织无对应枚举
         self.assertIsNone(map_standard(None))
 
+    def test_期初余额清洗(self):
+        leaf = {"asubCode": "1001", "asubName": "库存现金", "direction": 1, "isLeafNode": True,
+                "initial": "1000.50", "debit": "200", "credit": "100", "initialQut": "0", "initialFC": "0", "forency": ""}
+        parent = dict(leaf, asubCode="1000", isLeafNode=False, initial="9999")
+        zero = dict(leaf, asubCode="1002", initial="0", debit="0", credit="0")
+        fc = dict(leaf, asubCode="100201", forency="USD", initialFC="100", initial="700")
+        out = clean_balances([leaf, parent, zero, fc])
+        self.assertEqual(len(out), 2)  # 父级与全零行跳过
+        self.assertEqual(out[0]["code"], "1001")
+        self.assertEqual(out[0]["beginBalance"], 1000.5)
+        self.assertEqual(out[0]["yearTotalDebit"], 200.0)
+        self.assertEqual(out[0]["yearTotalCredit"], 100.0)
+        self.assertEqual(out[0]["balanceDirection"], "借")
+        self.assertNotIn("currency", out[0])
+        self.assertEqual(out[1]["currency"], "USD")
+        self.assertEqual(out[1]["originalCurrency"], 100.0)
+
 
 class FakeNmyClient:
     """替身柠檬云客户端：不触网，验证适配器编排与清洗+push 链路。"""
@@ -102,6 +119,10 @@ class FakeNmyClient:
 
     def vouchers(self, period_start, period_end, page=1, page_size=50):
         return {"data": [NMY_VOUCHER_ROW], "count": 1}
+
+    def initial_balances(self):
+        return [{"asubCode": "1001", "asubName": "库存现金", "direction": 1, "isLeafNode": True,
+                 "initial": "1000.50", "debit": "0", "credit": "0", "initialQut": "0", "initialFC": "0", "forency": ""}]
 
     def save_token(self, path):
         pass
@@ -186,6 +207,8 @@ class NmyBridgeTest(unittest.TestCase):
         self.assertEqual(pushed["subjects"][0]["type"], "流动资产")
         self.assertEqual(pushed["vouchers"][0]["凭证字号"], "记-1")
         self.assertEqual(pushed["vouchers"][0]["借方金额"], 100.0)
+        self.assertEqual(len(pushed["balances"]), 1)
+        self.assertEqual(pushed["balances"][0]["beginBalance"], 1000.5)
 
         # 未登录平台时导入拒绝
         s.post(self.base + "/api/platforms/nmy/logout")

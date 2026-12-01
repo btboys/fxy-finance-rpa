@@ -401,6 +401,7 @@ POST /fa/v1/card/list
 导入桥接（平台无关）：`POST /api/fxy/login` 授权纷析云账号后，`POST /api/import`
 `{"platform":"jdy","acctId","companyName","vatType","accountStandard","standardAuto"}`
 在客户端本地拉取+清洗，push 到纷析云 `/sync/jdy/push`。详见 [ARCHITECTURE.md](../ARCHITECTURE.md)。
+push 契约支持可选 `balances`（期初余额）；精斗云客户端维持「全量凭证重建历史、期初不导入」语义，暂不推送。
 
 错误约定：`401` 未登录，`409` 产品/账套会话不可用（`raw` 带原始服务项或错误体），`502` 上游接口错误（`code` 为 jdy 错误码）。
 

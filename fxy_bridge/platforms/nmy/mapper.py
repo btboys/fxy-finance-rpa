@@ -136,3 +136,44 @@ def load_all_vouchers(client, first_pid: int, last_pid: int, page_size: int = 50
             break
         page += 1
     return all_rows
+
+
+def _num(value) -> float:
+    try:
+        return float(str(value).strip() or 0)
+    except ValueError:
+        return 0.0
+
+
+def clean_balances(items: list[dict]) -> list[dict]:
+    """柠檬云期初余额行 -> 导入期初字段（服务端 BalanceInitiaJdyImportVo，无 @Alias，英文键）。
+
+    只取末级且非零行（父级余额由服务端汇总）；initial=期初本位币，debit/credit=本年累计借/贷。
+    """
+    out = []
+    for row in items:
+        if not row.get("isLeafNode"):
+            continue
+        begin = _num(row.get("initial"))
+        debit = _num(row.get("debit"))
+        credit = _num(row.get("credit"))
+        qty = _num(row.get("initialQut"))
+        fc = _num(row.get("initialFC"))
+        if not (begin or debit or credit or qty or fc):
+            continue
+        vo = {
+            "code": str(row.get("asubCode") or "").strip(),
+            "name": str(row.get("asubName") or "").strip(),
+            "balanceDirection": _DIRECTION.get(row.get("direction"), ""),
+            "beginBalance": begin,
+            "yearTotalDebit": debit,
+            "yearTotalCredit": credit,
+        }
+        currency = str(row.get("forency") or "").strip()
+        if currency and currency.upper() != "RMB":
+            vo["currency"] = currency
+            vo["originalCurrency"] = fc
+        if qty:
+            vo["beginQuantity"] = qty
+        out.append(vo)
+    return out
