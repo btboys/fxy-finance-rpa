@@ -102,6 +102,7 @@ export default function ImportFlow({ platform, onBack }) {
           standardAuto: stdAuto[a.acctId] !== false,
         }).then((d) => {
           if (d && d.standard) setRowStd((s) => ({ ...s, [a.acctId]: d.standard }));
+          if (d && d.balanceWarning) message.warning(d.balanceWarning, 8);
         });
         done += 1;
         setStatus((s) => ({ ...s, [a.acctId]: { state: "ok" } }));

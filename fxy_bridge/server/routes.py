@@ -291,4 +291,17 @@ def _import(h) -> None:
         "subjects": len(payload.subjects),
         "vouchers": len(payload.vouchers),
         "standard": payload.account_standard,
+        **_balance_warning(payload),
     })
+
+
+def _balance_warning(payload) -> dict:
+    """期初借贷平衡预检：源账套期初本身不平时提示（不阻断导入，结账检查仍会拦截）。"""
+    debit = sum(b.get("beginBalance") or 0 for b in payload.balances if b.get("balanceDirection") == "借")
+    credit = sum(b.get("beginBalance") or 0 for b in payload.balances if b.get("balanceDirection") != "借")
+    diff = debit - credit
+    if abs(diff) < 0.01:
+        return {}
+    return {"balanceWarning": (
+        f"期初借贷不平衡：借方 {debit:,.2f} / 贷方 {credit:,.2f}，差额 {diff:,.2f}。"
+        f"来源账套期初数据本身不平，请核对来源期初或导入后补录调整")}

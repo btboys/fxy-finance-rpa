@@ -171,6 +171,20 @@ class FakeFxy(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+class BalanceWarningTest(unittest.TestCase):
+    def test_期初平衡预检(self):
+        from fxy_bridge.core.model import ImportPayload
+        from fxy_bridge.server.routes import _balance_warning
+        p = ImportPayload(company_name="x", balances=[
+            {"beginBalance": 100.0, "balanceDirection": "借"},
+            {"beginBalance": 100.0, "balanceDirection": "贷"}])
+        self.assertEqual(_balance_warning(p), {})
+        p.balances.pop()
+        w = _balance_warning(p)
+        self.assertIn("balanceWarning", w)
+        self.assertIn("100.00", w["balanceWarning"])
+
+
 class NmyBridgeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -223,6 +237,7 @@ class NmyBridgeTest(unittest.TestCase):
         self.assertEqual(len(pushed["balances"]), 1)
         self.assertEqual(pushed["balances"][0]["beginBalance"], 1000.5)
         self.assertEqual(pushed["enableDate"], "2025-01-01")
+        self.assertIn("balanceWarning", r.json())  # 单借方期初不平 → 非阻断警告
 
         # 未登录平台时导入拒绝
         s.post(self.base + "/api/platforms/nmy/logout")
