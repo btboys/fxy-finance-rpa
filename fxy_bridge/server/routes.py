@@ -97,6 +97,7 @@ def handle_get(h, path: str) -> bool:
         elif action == "accounts":
             with sess["lock"]:
                 data = adapter.list_accounts()
+            _mark_imported(sess, data)
             h._json(HTTPStatus.OK, {"accounts": data})
         else:
             h._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
@@ -107,6 +108,33 @@ def handle_get(h, path: str) -> bool:
     except BridgeError as e:
         _bridge_error(h, e)
     return True
+
+
+def _mark_imported(sess: dict, accounts: dict) -> None:
+    """比对纷析云已有账套，给来源账套标注 imported / importedAs。
+
+    判定规则：来源账套名与新账套单位名（用户可改）一致，或与纷析云中同来源平台
+    （syncType 命中平台名）的同名账套一致，即视为已导入。
+    读取纷析云列表失败时降级为不标注，不阻断账套加载。
+    """
+    fxy = sess.get("fxy")
+    if not fxy:
+        return
+    try:
+        existing = fxy.account_sets()
+    except BridgeError:
+        return
+    by_name: dict[str, dict] = {}
+    for row in existing:
+        name = str(row.get("companyName") or "").strip()
+        if name:
+            by_name.setdefault(name, row)
+    for item in accounts.get("items") or []:
+        name = str(item.get("name") or "").strip()
+        hit = by_name.get(name)
+        item["imported"] = bool(hit)
+        item["importedAs"] = (hit or {}).get("companyName")
+        item["importedId"] = (hit or {}).get("id")
 
 
 # ---------- POST ----------

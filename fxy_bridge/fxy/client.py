@@ -68,3 +68,31 @@ class FxyClient:
         if not data.get("success"):
             raise BridgeError(data.get("msg") or f"纷析云接口错误 ({resp.status_code})", str(data.get("code")))
         return data.get("data")
+
+    def account_sets(self, page_size: int = 500) -> list[dict]:
+        """纷析云已有账套列表（含 companyName / enableDate / imported / syncType），供导入前比对。
+
+        分页拉全量；单次失败不阻断导入流程，调用方按空列表降级。
+        """
+        out: list[dict] = []
+        page = 1
+        while True:
+            try:
+                resp = requests.get(
+                    self.api + "/account-sets",
+                    params={"page": page, "size": page_size, "showStop": "true"},
+                    headers={"v5token": self.token},
+                    timeout=(10, 60),
+                )
+                body = resp.json()
+            except (requests.RequestException, ValueError) as e:
+                raise BridgeError(f"读取纷析云账套列表失败：{e}")
+            if not body.get("success"):
+                raise BridgeError(body.get("msg") or "读取纷析云账套列表失败", str(body.get("code")))
+            data = body.get("data") or {}
+            rows = data.get("results") or []
+            out.extend(rows)
+            total_page = int(data.get("totalPage") or 1)
+            if page >= total_page or not rows:
+                return out
+            page += 1

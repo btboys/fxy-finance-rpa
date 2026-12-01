@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
-  Alert, Button, Card, Form, Input, Modal, Select, Space, Steps, Table, Tag, Typography, message,
+  Alert, Button, Card, Form, Input, Modal, Select, Space, Steps, Switch, Table, Tag, Typography, message,
 } from "antd";
 import { api } from "./api.js";
 import { BRAND } from "./brand.js";
@@ -37,12 +37,17 @@ export default function ImportFlow({ platform, onBack }) {
   const [loading, setLoading] = useState({});
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(null);
+  const [keyword, setKeyword] = useState("");
+  const [onlyPending, setOnlyPending] = useState(true);
 
   useEffect(() => {
     api.fxyMe().then((me) => {
       if (me.authorized) {
         setFxy({ user: me.user, baseUrl: me.baseUrl });
-        if ((me.platforms || []).includes(platform.id)) setSess({ corpName: `${platform.name}会话已建立` });
+        if ((me.platforms || []).includes(platform.id)) {
+          setSess({ corpName: `${platform.name}会话已建立` });
+          loadAccounts();   // 免登录恢复后自动加载账套
+        }
       }
     }).catch(() => {});
   }, [platform.id]);
@@ -66,11 +71,13 @@ export default function ImportFlow({ platform, onBack }) {
       const d = await api.platformLogin(platform.id, v);
       setSess(d.corp || { corpName: `${platform.name}会话已建立` });
       message.success(`${platform.name}登录成功`);
+      await loadAccounts();   // 登录成功即自动加载账套（含已导入比对）
     } catch (e) { message.error(e.message); }
     finally { setLoad("platform", false); }
   };
 
-  const loadAccounts = async () => {
+  // 函数声明（非 const）以便 useEffect 中提前引用
+  async function loadAccounts() {
     setLoad("acct", true);
     try {
       const d = await api.accounts(platform.id);
@@ -81,9 +88,13 @@ export default function ImportFlow({ platform, onBack }) {
       setStdAuto(Object.fromEntries(list.map((a) => [a.acctId, true])));
       setStatus({});
       setProgress(null);
+      // 默认勾选「尚未导入」的账套，避免重复导入
+      setSelected(list.filter((a) => !a.imported).map((a) => a.acctId));
+      const dup = list.filter((a) => a.imported).length;
+      if (dup) message.info(`已比对${BRAND}账套：${dup} 个已导入，默认未勾选`);
     } catch (e) { message.error(e.message); }
     finally { setLoad("acct", false); }
-  };
+  }
 
   const startBatch = async () => {
     if (!selected.length) { message.warning("请先勾选要导入的账套"); return; }
@@ -138,10 +149,33 @@ export default function ImportFlow({ platform, onBack }) {
     message[fail ? "warning" : "success"](`批量导入完成：成功 ${done} · 失败 ${fail}`);
   };
 
+  // 账套检索：匹配名称 / 账套ID，可只看未导入
+  const filteredAccounts = accounts.filter((a) => {
+    if (onlyPending && a.imported) return false;
+    const q = keyword.trim().toLowerCase();
+    if (!q) return true;
+    return `${a.name || ""}${a.acctId || ""}`.toLowerCase().includes(q);
+  });
+
+  const importedCount = accounts.filter((a) => a.imported).length;
+
   const columns = [
     {
       title: `${platform.name}账套`, dataIndex: "name",
-      render: (v, r) => <>{v} <Typography.Text type="secondary" style={{ fontSize: 11 }}>{r.acctId}</Typography.Text></>,
+      render: (v, r) => (
+        <>
+          {v} <Typography.Text type="secondary" style={{ fontSize: 11 }}>{r.acctId}</Typography.Text>
+          {r.imported && <Tag color="success" style={{ marginLeft: 6 }}>已导入</Tag>}
+        </>
+      ),
+    },
+    {
+      title: "导入状态", width: 160,
+      render: (_, r) => (r.imported
+        ? <Typography.Text type="secondary" style={{ fontSize: 12 }} title={r.importedAs}>
+            已于{BRAND}存在{r.importedAs && r.importedAs !== r.name ? `：${r.importedAs}` : ""}
+          </Typography.Text>
+        : <Tag>未导入</Tag>),
     },
     { title: "当前期间", dataIndex: "currentPeriod", width: 90 },
     {
@@ -238,6 +272,15 @@ export default function ImportFlow({ platform, onBack }) {
 
       <Card size="small" title="3 · 选择账套批量导入">
         <Space wrap style={{ marginBottom: 12 }}>
+          <Input.Search placeholder="检索账套名称或ID" allowClear style={{ width: 220 }}
+                        value={keyword} onChange={(e) => setKeyword(e.target.value)} disabled={running} />
+          <span>仅看未导入</span>
+          <Switch checked={onlyPending} onChange={setOnlyPending} disabled={running} size="small" />
+          {accounts.length > 0 && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              共 {accounts.length} 个账套 · 已导入 {importedCount} · 当前显示 {filteredAccounts.length}
+            </Typography.Text>
+          )}
           <span>默认准则（未识别时）</span>
           <Select value={std} onChange={(v) => {
                   setStd(v);
@@ -247,13 +290,13 @@ export default function ImportFlow({ platform, onBack }) {
           <span>纳税人类型</span>
           <Select value={vat} onChange={setVat} style={{ width: 140 }} disabled={running}
                   options={[{ value: "SMALL_SCALE", label: "小规模纳税人" }, { value: "COMMONLY", label: "一般纳税人" }]} />
-          <Button onClick={loadAccounts} loading={loading.acct} disabled={!sess}>加载账套</Button>
+          <Button onClick={loadAccounts} loading={loading.acct} disabled={!sess}>重新加载账套</Button>
         </Space>
 
         {accounts.length > 0 && (
           <>
             <Table
-              size="small" rowKey="acctId" columns={columns} dataSource={accounts} pagination={false}
+              size="small" rowKey="acctId" columns={columns} dataSource={filteredAccounts} pagination={false}
               rowSelection={{
                 selectedRowKeys: selected, onChange: setSelected,
                 getCheckboxProps: () => ({ disabled: running }),
