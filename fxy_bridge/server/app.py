@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import sys
+import time
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,8 +59,10 @@ def restore_session() -> None:
 class Handler(BaseHTTPRequestHandler):
     server_version = "fxy-bridge"
 
-    def log_message(self, fmt, *args):  # 静音，交给上层日志
-        pass
+    def log_message(self, fmt, *args):  # 默认静音；FXY_VERBOSE=1 时输出请求日志
+        if os.environ.get("FXY_VERBOSE"):
+            sys.stderr.write("[%s] %s\n" % (time.strftime("%H:%M:%S"), fmt % args))
+            sys.stderr.flush()
 
     # ---- helpers ----
     def _send(self, status: int, body: bytes, ctype: str, cookie: str | None = None) -> None:
@@ -72,6 +76,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, status: int, payload: dict, cookie: str | None = None) -> None:
+        if os.environ.get("FXY_VERBOSE") and status >= 400:
+            sys.stderr.write("[%s] API %s %s %s\n" % (
+                time.strftime("%H:%M:%S"), status, self.path,
+                json.dumps(payload, ensure_ascii=False)[:300]))
+            sys.stderr.flush()
         self._send(status, json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8", cookie)
 
     def _sid(self) -> str | None:
