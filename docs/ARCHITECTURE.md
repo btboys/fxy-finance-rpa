@@ -31,11 +31,7 @@ Infrastructure   fxy_bridge/platforms/jdy/*（精斗云 HTTP 客户端/清洗）
 导入编排与平台无关：
 
 ```
-session 模式（HTTP 拉取，如精斗云 / 柠檬云）：
     login -> list_accounts -> fetch_ledger(acctId) -> build_payload(ledger, opts) -> FxyClient.push
-
-file 模式（导出文件解析，槽位已留、暂未实现）：
-    parse_file(path) -> build_payload(ledger, opts) -> FxyClient.push
 ```
 
 `ImportPayload`（core/model.py）字段口径与 financial-v5 服务端 `/sync/jdy/push` 一致：
@@ -46,9 +42,8 @@ file 模式（导出文件解析，槽位已留、暂未实现）：
 ## 新平台接入指南
 
 1. 新建 `fxy_bridge/platforms/<id>/`，实现 `PlatformAdapter`：
-   - `meta = PlatformMeta(id, name, mode, available=True, color, sub, login_fields)`
-   - session 模式：`login / me / list_accounts / fetch_ledger / build_payload`（可选 `restore` 免登录）
-   - file 模式：`parse_file` 产出与 `fetch_ledger` 同形态的原始数据，复用 `build_payload`
+   - `meta = PlatformMeta(id, name, color, sub, login_fields)`
+   - 实现 `login / me / list_accounts / fetch_ledger / build_payload`（可选 `restore` 免登录）
 2. 在 `platforms/registry.py` 末尾 `register(<Adapter>)`。
 3. 完成——无需改动路由/编排/前端：
    - `GET /api/platforms` 自动出现平台卡片；
@@ -56,7 +51,7 @@ file 模式（导出文件解析，槽位已留、暂未实现）：
    - 前端 ImportFlow 按 `loginFields` 渲染登录表单。
 4. 参考 `tests/test_platform_registry.py`：注册假平台即可跑通全链路自检。
 
-未实现的平台可在 registry 的 `_PLANNED` 中占位（`available=False`），前端显示「网页端文件导入」引导。
+未接入的平台不展示卡片；前端首页只列出 registry 中已注册的适配器。
 
 ## 本地 HTTP API
 

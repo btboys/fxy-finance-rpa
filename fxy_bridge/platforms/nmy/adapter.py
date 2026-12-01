@@ -24,8 +24,6 @@ class NmyAdapter(PlatformAdapter):
     meta = PlatformMeta(
         id="nmy",
         name="柠檬云",
-        mode="session",
-        available=True,
         color="#5BB85C",
         sub="账号授权 · 批量直连导入",
         login_fields=(

@@ -65,8 +65,6 @@ class JdyAdapter(PlatformAdapter):
     meta = PlatformMeta(
         id="jdy",
         name="金蝶精斗云",
-        mode="session",
-        available=True,
         color="#3D7EFF",
         sub="账号授权 · 批量直连导入",
         login_fields=(

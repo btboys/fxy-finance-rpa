@@ -21,7 +21,7 @@ class DemoAdapter(PlatformAdapter):
     """假平台：不触网，直接产出标准导入载荷，验证编排层平台无关。"""
 
     meta = PlatformMeta(
-        id="demo", name="演示平台", mode="session", available=True,
+        id="demo", name="演示平台",
         login_fields=(LoginField("account", "演示账号"), LoginField("password", "密码", "password")),
     )
 
@@ -93,7 +93,6 @@ class PlatformRegistryTest(unittest.TestCase):
         s = requests.Session()
         platforms = s.get(self.base + "/api/platforms").json()["platforms"]
         demo = next(p for p in platforms if p["id"] == "demo")
-        self.assertTrue(demo["available"])
 
         # 未实现/未知平台拒绝
         self.assertEqual(s.post(self.base + "/api/platforms/hkj/login", json={}).status_code, 404)

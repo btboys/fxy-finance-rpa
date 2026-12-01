@@ -212,7 +212,6 @@ class NmyBridgeTest(unittest.TestCase):
         s = requests.Session()
         platforms = s.get(self.base + "/api/platforms").json()["platforms"]
         nmy = next(p for p in platforms if p["id"] == "nmy")
-        self.assertTrue(nmy["available"])  # 占位卡片已补成可用平台
         self.assertEqual(nmy["loginFields"][0]["name"], "account")
 
         s.post(self.base + "/api/fxy/login", json={

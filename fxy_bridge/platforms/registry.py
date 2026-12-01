@@ -1,21 +1,15 @@
-"""平台注册表：已实现适配器 + 已规划平台占位。
+"""平台注册表：已实现客户端直连的适配器。
 
-前端平台卡片由 list_platforms() 驱动；available=False 的平台仅展示占位
-（引导用户到纷析云网页端文件导入），不参与登录/导入路由。
+前端平台卡片由 list_platforms() 驱动，仅展示已实现直连接入的平台。
+未接入的平台不展示占位卡片。
 """
 
 from __future__ import annotations
 
 from .base import PlatformAdapter, PlatformMeta
 
-# 已规划、尚未实现客户端直连的平台（占位卡片）
-_PLANNED: tuple[PlatformMeta, ...] = (
-    PlatformMeta(id="hkj", name="用友好会计", mode="file", color="#29B6F6"),
-    PlatformMeta(id="zwy", name="金蝶账无忧", mode="file", color="#7E57C2"),
-    PlatformMeta(id="gen", name="通用导入", mode="file", color="#90A4AE"),
-)
-
-_DISPLAY_ORDER = ("nmy", "hkj", "jdy", "zwy", "gen")
+# 展示顺序（未列出的按注册顺序追加）
+_DISPLAY_ORDER = ("nmy", "jdy")
 
 _ADAPTERS: dict[str, type[PlatformAdapter]] = {}
 
@@ -36,11 +30,9 @@ def create(platform_id: str) -> PlatformAdapter | None:
 
 
 def list_platforms() -> list[dict]:
-    metas: dict[str, PlatformMeta] = {m.id: m for m in _PLANNED}
-    for pid, cls in _ADAPTERS.items():
-        metas[pid] = cls.meta
     order = {pid: i for i, pid in enumerate(_DISPLAY_ORDER)}
-    return [m.to_dict() for m in sorted(metas.values(), key=lambda m: order.get(m.id, len(order)))]
+    metas = sorted(_ADAPTERS.values(), key=lambda c: order.get(c.meta.id, len(order)))
+    return [c.meta.to_dict() for c in metas]
 
 
 # 内置平台：精斗云 / 柠檬云（导入即注册）

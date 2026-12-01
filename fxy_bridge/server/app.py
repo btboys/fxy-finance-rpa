@@ -40,8 +40,6 @@ def restore_session() -> None:
     sid = None
     sess = None
     for meta in registry.list_platforms():
-        if not meta["available"] or meta["mode"] != "session":
-            continue
         adapter = registry.create(meta["id"])
         try:
             me = adapter.restore()

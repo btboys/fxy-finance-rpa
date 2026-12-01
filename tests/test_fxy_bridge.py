@@ -152,7 +152,6 @@ class FxyBridgeTest(unittest.TestCase):
         # 平台卡片由注册表驱动
         platforms = s.get(base + "/api/platforms").json()["platforms"]
         jdy = next(p for p in platforms if p["id"] == "jdy")
-        self.assertTrue(jdy["available"])
         self.assertEqual(jdy["loginFields"][0]["name"], "account")
 
         # 未授权时 me 返回 authorized=False

@@ -83,8 +83,8 @@ def handle_get(h, path: str) -> bool:
         return False
     pid, action = m.group(1), m.group(2)
     meta = _platform_meta(pid)
-    if not meta or not meta["available"]:
-        h._json(HTTPStatus.NOT_FOUND, {"error": f"平台 {pid} 暂不可用"})
+    if not meta:
+        h._json(HTTPStatus.NOT_FOUND, {"error": f"未知平台：{pid}"})
         return True
     sess, slot, cookie = _slot(h, pid)
     if not slot:
@@ -157,8 +157,8 @@ def handle_post(h, path: str) -> bool:
         return False
     pid, action = m.group(1), m.group(2)
     meta = _platform_meta(pid)
-    if not meta or not meta["available"]:
-        h._json(HTTPStatus.NOT_FOUND, {"error": f"平台 {pid} 暂不可用"})
+    if not meta:
+        h._json(HTTPStatus.NOT_FOUND, {"error": f"未知平台：{pid}"})
         return True
 
     if action == "login":
@@ -215,7 +215,7 @@ def _import(h) -> None:
     data = h._body()
     pid = data.get("platform") or ""
     meta = _platform_meta(pid)
-    if not meta or not meta["available"]:
+    if not meta:
         h._json(HTTPStatus.BAD_REQUEST, {"error": "缺少或未知的来源平台"})
         return
     fxy = (sess or {}).get("fxy")

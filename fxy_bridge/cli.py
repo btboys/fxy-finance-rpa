@@ -22,7 +22,7 @@ def _print(obj) -> None:
 def _adapter(args):
     adapter = registry.create(args.platform)
     if adapter is None:
-        raise BridgeError(f"未知平台：{args.platform}（可用：{', '.join(m['id'] for m in registry.list_platforms() if m['available'])}）")
+        raise BridgeError(f"未知平台：{args.platform}（可用：{', '.join(m['id'] for m in registry.list_platforms())}）")
     client = getattr(adapter, "client", None)
     if client is not None:  # 精斗云：会话夹具与 HTTP 参数
         client.timeout = args.timeout
