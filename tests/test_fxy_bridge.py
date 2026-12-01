@@ -1,4 +1,4 @@
-"""旧账导入桥接自检：假纷析云服务端 + 客户端 webapp，验证 授权→精斗云登录→账套→批量导入 全链路。
+"""旧账导入桥接自检：假纷析云服务端 + 客户端服务，验证 授权→平台登录→账套→批量导入 全链路。
 
 运行：python3 -m unittest tests.test_fxy_bridge -v
 """
@@ -10,7 +10,9 @@ from urllib.parse import parse_qs
 
 import requests
 
-from jdy_rpa import webapp
+from fxy_bridge.platforms import registry
+from fxy_bridge.platforms.jdy.adapter import JdyAdapter
+from fxy_bridge.server import app
 
 TOKEN = "tok-123"
 IMPORTED = []
@@ -58,6 +60,14 @@ class FakeJdyClient:
         return {"rows": [JDY_VOUCHER_ROW], "totalPage": 1}
 
 
+class FakeJdyAdapter(JdyAdapter):
+    """注册表替身：仅替换上游 HTTP 客户端，适配器编排逻辑走真实代码。"""
+
+    def __init__(self):
+        super().__init__()
+        self.client = FakeJdyClient()
+
+
 class FakeFxy(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -82,15 +92,7 @@ class FakeFxy(BaseHTTPRequestHandler):
         # 其余接口必须带授权头
         assert self.headers.get("v5token") == TOKEN, "缺少 v5token 授权头"
         body = json.loads(raw or b"{}")
-        if self.path == "/sync/jdy/login":
-            assert body.get("account") and body.get("password")
-            self._json({"success": True, "data": {"corpName": "测试企业"}})
-        elif self.path == "/sync/jdy/accounts":
-            self._json({"success": True, "data": [{"acctId": "9001", "name": "账套A", "currentPeriod": 202501}]})
-        elif self.path == "/sync/jdy/import":
-            IMPORTED.append(body)
-            self._json({"success": True})
-        elif self.path == "/sync/jdy/push":
+        if self.path == "/sync/jdy/push":
             PUSHED.append(body)
             self._json({"success": True})
         else:
@@ -120,23 +122,31 @@ class FakeFxyProxied(FakeFxy):
 class FxyBridgeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        webapp.restore_session = lambda: None  # 跳过真实精斗云会话恢复（避免外网请求）
-        webapp.JdyClient = FakeJdyClient  # 精斗云拉取在客户端本地执行，测试用替身
+        app.restore_session = lambda: None  # 跳过真实精斗云会话恢复（避免外网请求）
+        cls._real_jdy = registry.get("jdy")
+        registry.register(FakeJdyAdapter)  # 精斗云拉取在客户端本地执行，测试用替身
         cls.fxy = ThreadingHTTPServer(("127.0.0.1", 0), FakeFxy)
         cls.fxy_base = "http://127.0.0.1:%d" % cls.fxy.server_address[1]
-        cls.app = webapp.make_server("127.0.0.1", 0)
+        cls.app = app.make_server("127.0.0.1", 0)
         cls.app_base = "http://127.0.0.1:%d" % cls.app.server_address[1]
         for srv in (cls.fxy, cls.app):
             threading.Thread(target=srv.serve_forever, daemon=True).start()
 
     @classmethod
     def tearDownClass(cls):
+        registry.register(cls._real_jdy)
         cls.fxy.shutdown()
         cls.app.shutdown()
 
     def test_授权到批量导入全链路(self):
         s = requests.Session()
         base = self.app_base
+
+        # 平台卡片由注册表驱动
+        platforms = s.get(base + "/api/platforms").json()["platforms"]
+        jdy = next(p for p in platforms if p["id"] == "jdy")
+        self.assertTrue(jdy["available"])
+        self.assertEqual(jdy["loginFields"][0]["name"], "account")
 
         # 未授权时 me 返回 authorized=False
         self.assertFalse(s.get(base + "/api/fxy/me").json()["authorized"])
@@ -148,23 +158,24 @@ class FxyBridgeTest(unittest.TestCase):
         self.assertEqual(r.json()["user"], "测试用户")
         self.assertTrue(s.get(base + "/api/fxy/me").json()["authorized"])
 
-        # 仅授权纷析云、未登录精斗云工作台时，原有浏览接口应 401 而非崩溃
-        self.assertEqual(s.get(base + "/api/me").status_code, 401)
-        self.assertEqual(s.get(base + "/api/accounts").status_code, 401)
+        # 仅授权纷析云、未登录精斗云工作台时，浏览接口应 401 而非崩溃
+        self.assertEqual(s.get(base + "/api/platforms/jdy/me").status_code, 401)
+        self.assertEqual(s.get(base + "/api/platforms/jdy/accounts").status_code, 401)
 
-        # 2. 精斗云登录（经服务端）
-        r = s.post(base + "/api/fxy/jdy-login", json={"account": "jdy-user", "password": "jdy-pwd"})
+        # 2. 精斗云登录（客户端本地执行）
+        r = s.post(base + "/api/platforms/jdy/login", json={"account": "jdy-user", "password": "jdy-pwd"})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["corp"]["corpName"], "测试企业")
+        self.assertIn("jdy", s.get(base + "/api/fxy/me").json()["platforms"])
 
-        # 3. 账套列表
-        r = s.get(base + "/api/fxy/accounts")
+        # 3. 账套列表（统一形态 {total, items}，含准则识别）
+        r = s.get(base + "/api/platforms/jdy/accounts")
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(r.json()["accounts"][0]["acctId"], "9001")
+        self.assertEqual(r.json()["accounts"]["items"][0]["acctId"], "9001")
 
         # 4. 批量导入：客户端本地拉取+清洗后 push 清洗数据到服务端
-        r = s.post(base + "/api/fxy/import", json={
-            "acctId": "9001", "companyName": "账套A", "vatType": "SMALL_SCALE",
+        r = s.post(base + "/api/import", json={
+            "platform": "jdy", "acctId": "9001", "companyName": "账套A", "vatType": "SMALL_SCALE",
             "accountStandard": "BUSINESS", "standardAuto": True})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()["subjects"], 1)
@@ -178,9 +189,11 @@ class FxyBridgeTest(unittest.TestCase):
         self.assertEqual(pushed["vouchers"][0]["debitAmount"], 100.0)
         self.assertEqual(pushed["vouchers"][1]["creditAmount"], 100.0)
 
-        # 5. 解除授权后接口拒绝
+        # 5. 解除授权后导入拒绝
         s.post(base + "/api/fxy/logout")
-        self.assertEqual(s.get(base + "/api/fxy/accounts").status_code, 401)
+        r = s.post(base + "/api/import", json={
+            "platform": "jdy", "acctId": "9001", "companyName": "账套A"})
+        self.assertEqual(r.status_code, 401)
 
     def test_nginx_api前缀自动探测(self):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeFxyProxied)
@@ -192,9 +205,9 @@ class FxyBridgeTest(unittest.TestCase):
                 "mobile": "13800000000", "password": "pwd"})
             self.assertEqual(r.status_code, 200, r.text)
             # 后续接口走探测到的 /api 前缀
-            r = s.post(self.app_base + "/api/fxy/jdy-login", json={"account": "u", "password": "p"})
+            r = s.post(self.app_base + "/api/platforms/jdy/login", json={"account": "u", "password": "p"})
             self.assertEqual(r.status_code, 200, r.text)
-            r = s.get(self.app_base + "/api/fxy/accounts")
+            r = s.get(self.app_base + "/api/platforms/jdy/accounts")
             self.assertEqual(r.status_code, 200, r.text)
         finally:
             srv.shutdown()

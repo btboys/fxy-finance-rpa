@@ -1,4 +1,4 @@
-"""jdy-rpa 命令行：HTTP 方式操作精斗云工作台。"""
+"""fxy-bridge 命令行：多平台旧账导入客户端（默认平台精斗云）。"""
 
 from __future__ import annotations
 
@@ -7,23 +7,42 @@ import json
 import os
 import sys
 
-from .client import ACCT_PRODUCT, JdyClient, JdyError, TwoFactorRequired, VipAuthError
+from .core.errors import BridgeError, SessionError, TwoFactorRequired
+from .platforms import registry
 
 COOKIE_ENV = "JDY_COOKIE_FILE"
-DEFAULT_COOKIE_FILE = os.path.expanduser("~/.jdy-rpa/cookies.json")
+DEFAULT_COOKIE_FILE = os.path.expanduser("~/.fxy-bridge/jdy-cookies.json")
+LEGACY_COOKIE_FILE = os.path.expanduser("~/.jdy-rpa/cookies.json")
 
 
 def _print(obj) -> None:
     print(json.dumps(obj, ensure_ascii=False, indent=2))
 
 
-def _client(args) -> JdyClient:
-    client = JdyClient(timeout=args.timeout, verify_tls=not args.insecure)
-    if not args.no_cookie:
-        client.load_cookies(args.cookie_file)
-    vip_cookie = os.environ.get("JDY_VIP_COOKIE")
-    if vip_cookie:
-        client.import_vip_cookie(vip_cookie)
+def _adapter(args):
+    adapter = registry.create(args.platform)
+    if adapter is None:
+        raise BridgeError(f"未知平台：{args.platform}（可用：{', '.join(m['id'] for m in registry.list_platforms() if m['available'])}）")
+    client = getattr(adapter, "client", None)
+    if client is not None:  # 精斗云：会话夹具与 HTTP 参数
+        client.timeout = args.timeout
+        client.verify_tls = not args.insecure
+        if not args.no_cookie:
+            path = args.cookie_file
+            if path == DEFAULT_COOKIE_FILE and not os.path.exists(path) and os.path.exists(LEGACY_COOKIE_FILE):
+                path = LEGACY_COOKIE_FILE
+            client.load_cookies(path)
+        vip_cookie = os.environ.get("JDY_VIP_COOKIE")
+        if vip_cookie:
+            client.import_vip_cookie(vip_cookie)
+    return adapter
+
+
+def _jdy_client(args):
+    adapter = _adapter(args)
+    client = getattr(adapter, "client", None)
+    if client is None:
+        raise BridgeError(f"{args.platform} 平台不支持该命令（精斗云专属）")
     return client
 
 
@@ -34,39 +53,31 @@ def cmd_login(args) -> int:
         print("缺少账号或密码：用 --account/--password 或 JDY_ACCOUNT/JDY_PASSWORD", file=sys.stderr)
         return 2
 
-    client = _client(args)
+    adapter = _adapter(args)
     try:
-        result = client.login(account, password)
+        result = adapter.login({"account": account, "password": password})
     except TwoFactorRequired as e:
         print(f"需要二次验证，纯 HTTP 登录无法完成：{e}", file=sys.stderr)
         return 3
-    except JdyError as e:
+    except BridgeError as e:
         print(f"登录失败 [{e.code}]: {e}", file=sys.stderr)
         return 1
 
-    if not args.no_cookie:
+    client = getattr(adapter, "client", None)
+    if client is not None and not args.no_cookie:
         client.save_cookies(args.cookie_file)
-    _print(
-        {
-            "uid": result.uid,
-            "corpId": result.corp_id,
-            "corpName": result.corp_name,
-            "userName": result.user_name,
-            "cookieFile": None if args.no_cookie else args.cookie_file,
-        }
-    )
+    _print({"corp": result.get("corp"), "cookieFile": None if args.no_cookie else args.cookie_file})
     return 0
 
 
 def cmd_whoami(args) -> int:
-    client = _client(args)
-    corp = client.corp_current()
-    _print(corp)
+    adapter = _adapter(args)
+    _print(adapter.me())
     return 0
 
 
 def cmd_services(args) -> int:
-    client = _client(args)
+    client = _jdy_client(args)
     owned = client.services(owned=True, page_size=args.page_size, page=args.page)
     shared = client.services(owned=False, page_size=args.page_size, page=args.page) if args.shared else None
     _print({"owned": owned, "shared": shared} if args.shared else owned)
@@ -75,7 +86,7 @@ def cmd_services(args) -> int:
 
 def cmd_request(args) -> int:
     """直接打一个接口，便于按需扩展 RPA 步骤。"""
-    client = _client(args)
+    client = _jdy_client(args)
     body = json.loads(args.body) if args.body else None
     params = dict(kv.split("=", 1) for kv in args.param) if args.param else None
     resp = client.request(args.method, args.path, json_body=body, params=params, raise_on_error=False)
@@ -87,38 +98,36 @@ def cmd_request(args) -> int:
 
 
 def cmd_accounts(args) -> int:
-    client = _client(args)
+    adapter = _adapter(args)
+    client = getattr(adapter, "client", None)
     try:
-        try:
-            data = client.vip_accounts(args.product_type)
-        except VipAuthError:
-            data = client.enter_cloud_accounting(args.product_type)
-    except JdyError as e:
+        if client is not None and args.product_type:  # 精斗云：可指定产品类型（调试）
+            try:
+                data = client.vip_accounts(args.product_type)
+            except SessionError:
+                data = client.enter_cloud_accounting(args.product_type)
+        else:
+            data = adapter.list_accounts()
+    except SessionError as e:
         print(f"账套接口不可用 [{e.code}]: {e}", file=sys.stderr)
         return 1
     _print(data)
     return 0
 
 
-def cmd_desktop(args) -> int:
-    from .desktop import main
-
-    return main()
-
-
 def cmd_basedata(args) -> int:
-    client = _client(args)
+    adapter = _adapter(args)
     try:
-        item = client.open_account(args.acct)
-        data = client.base_data()
-    except JdyError as e:
-        print(f"基础资料获取失败 [{e.code}]: {e}", file=sys.stderr)
+        result = adapter.basedata(args.acct)
+    except NotImplementedError:
+        print(f"{args.platform} 平台不支持基础资料浏览", file=sys.stderr)
         return 1
     if args.json:
-        _print({"account": item, "baseData": data})
+        _print(result)
         return 0
+    item = result["account"]
     print(f"账套: {item.get('name')} ({item.get('acctId')})")
-    for name, rows in data.items():
+    for name, rows in result["data"].items():
         if isinstance(rows, dict):  # 财务初始余额按科目类别分组
             counts = ", ".join(f"classId {k}: {len(v)}" for k, v in rows.items())
             print(f"  {name}: {counts}")
@@ -130,15 +139,22 @@ def cmd_basedata(args) -> int:
     return 0
 
 
+def cmd_desktop(args) -> int:
+    from .desktop import main
+
+    return main()
+
+
 def cmd_web(args) -> int:
-    from .webapp import serve
+    from .server.app import serve
 
     serve(args.host, args.port)
     return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="jdy", description="精斗云工作台 HTTP 客户端")
+    p = argparse.ArgumentParser(prog="fxy", description="纷析云旧账导入客户端（多平台桥接）")
+    p.add_argument("--platform", default="jdy", help="来源平台 id（默认 jdy）")
     p.add_argument("--cookie-file", default=os.environ.get(COOKIE_ENV, DEFAULT_COOKIE_FILE))
     p.add_argument("--timeout", type=float, default=20.0)
     p.add_argument("--no-cookie", action="store_true", help="不使用也不写入 cookie 文件")
@@ -153,21 +169,21 @@ def build_parser() -> argparse.ArgumentParser:
     who = sub.add_parser("whoami", help="当前登录企业与用户")
     who.set_defaults(func=cmd_whoami)
 
-    svc = sub.add_parser("services", help="已开通/共享的服务列表")
+    svc = sub.add_parser("services", help="已开通/共享的服务列表（精斗云）")
     svc.add_argument("--page-size", type=int, default=20)
     svc.add_argument("--page", type=int, default=1)
     svc.add_argument("--shared", action="store_true", help="同时查询共享服务")
     svc.set_defaults(func=cmd_services)
 
-    req = sub.add_parser("request", help="透传调用任意接口")
+    req = sub.add_parser("request", help="透传调用任意接口（精斗云）")
     req.add_argument("method", choices=["GET", "POST", "PUT", "DELETE"])
     req.add_argument("path", help="例如 /workbench/api/service/corp/current")
     req.add_argument("--body", help="JSON 请求体")
     req.add_argument("--param", action="append", help="查询参数 k=v，可重复")
     req.set_defaults(func=cmd_request)
 
-    acct = sub.add_parser("accounts", help="云会计账套列表（需产品会话）")
-    acct.add_argument("--product-type", default=ACCT_PRODUCT)
+    acct = sub.add_parser("accounts", help="账套列表（需产品会话）")
+    acct.add_argument("--product-type", default="", help="精斗云产品类型（默认 acct_v4，调试用）")
     acct.set_defaults(func=cmd_accounts)
 
     bd = sub.add_parser("basedata", help="获取账套基础资料（科目/凭证字/币别/辅助核算/现金流量等）")
@@ -189,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except JdyError as e:
+    except BridgeError as e:
         print(f"接口错误 [{e.code}]: {e}", file=sys.stderr)
         return 1
     except Exception as e:  # noqa: BLE001 - CLI 边界统一报错

@@ -1,0 +1,288 @@
+"""泛化 API 路由：平台无关编排 + 纷析云授权。
+
+路由契约：
+    GET  /api/platforms                     平台卡片（注册表驱动）
+    GET  /api/platforms/{id}/me             当前登录信息（含免登录恢复回退）
+    GET  /api/platforms/{id}/accounts       账套列表（含准则自动识别）
+    GET  /api/platforms/{id}/basedata|vouchers|assets   工作台浏览（按适配器能力）
+    POST /api/platforms/{id}/login|logout   来源平台登录/登出
+    GET  /api/fxy/me                        纷析云授权态
+    POST /api/fxy/login|logout              纷析云授权/解除
+    POST /api/import                        批量导入单账套（platform + acctId + companyName + ...）
+
+错误语义：未登录 401 · 产品会话失效 409 · 上游错误 502 · 能力不支持 404。
+"""
+
+from __future__ import annotations
+
+import re
+from http import HTTPStatus
+from urllib.parse import parse_qs, urlparse
+
+import requests
+
+from ..core.errors import BridgeError, SessionError, TwoFactorRequired
+from ..fxy.client import FxyClient
+from ..platforms import registry
+
+_PLATFORM_ROUTE = re.compile(r"^/api/platforms/([a-z0-9_-]+)(?:/([a-z-]+))?$")
+
+
+def _query(h) -> dict:
+    return parse_qs(urlparse(h.path).query)
+
+
+def _qs(qs: dict, key: str, default: str = "") -> str:
+    return (qs.get(key) or [default])[0]
+
+
+def _page(qs: dict) -> int:
+    try:
+        return max(1, int(_qs(qs, "page", "1")))
+    except ValueError:
+        return 1
+
+
+def _platform_meta(platform_id: str) -> dict | None:
+    return next((m for m in registry.list_platforms() if m["id"] == platform_id), None)
+
+
+def _slot(h, platform_id: str):
+    """取平台会话槽；无会话时回退到启动恢复的会话（免登录）。"""
+    from .app import COOKIE_NAME, STORE
+
+    sid, sess = h._session()
+    cookie = None
+    slot = STORE.platform_slot(sess, platform_id)
+    if not slot and STORE.restored_sid:
+        restored = STORE.get(STORE.restored_sid)
+        rslot = STORE.platform_slot(restored, platform_id)
+        if rslot:
+            sid, sess, slot = STORE.restored_sid, restored, rslot
+            cookie = f"{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax"
+    return sess, slot, cookie
+
+
+def _bridge_error(h, e: BridgeError) -> None:
+    h._json(HTTPStatus.BAD_GATEWAY, {"error": str(e), "code": e.code})
+
+
+def _session_error(h, e: SessionError) -> None:
+    h._json(HTTPStatus.CONFLICT, {"error": str(e), "raw": e.payload})
+
+
+# ---------- GET ----------
+
+def handle_get(h, path: str) -> bool:
+    from .app import STORE
+
+    if path == "/api/platforms":
+        h._json(HTTPStatus.OK, {"platforms": registry.list_platforms()})
+        return True
+
+    if path == "/api/fxy/me":
+        _, sess = h._session()
+        fxy = (sess or {}).get("fxy")
+        if not fxy:
+            h._json(HTTPStatus.OK, {"authorized": False})
+            return True
+        h._json(HTTPStatus.OK, {
+            "authorized": True,
+            "baseUrl": fxy.base,
+            "user": fxy.user,
+            "platforms": list((sess.get("platforms") or {}).keys()),
+        })
+        return True
+
+    m = _PLATFORM_ROUTE.match(path)
+    if not m:
+        return False
+    pid, action = m.group(1), m.group(2)
+    meta = _platform_meta(pid)
+    if not meta or not meta["available"]:
+        h._json(HTTPStatus.NOT_FOUND, {"error": f"平台 {pid} 暂不可用"})
+        return True
+    sess, slot, cookie = _slot(h, pid)
+    if not slot:
+        h._json(HTTPStatus.UNAUTHORIZED, {"error": "未登录"})
+        return True
+    adapter = slot["adapter"]
+    qs = _query(h)
+    try:
+        if action == "me":
+            h._json(HTTPStatus.OK, adapter.me(), cookie=cookie)
+        elif action == "accounts":
+            with sess["lock"]:
+                data = adapter.list_accounts()
+            h._json(HTTPStatus.OK, {"accounts": data})
+        elif action == "basedata":
+            with sess["lock"]:
+                data = adapter.basedata(_qs(qs, "acct") or None)
+            h._json(HTTPStatus.OK, data)
+        elif action == "vouchers":
+            to_period = _qs(qs, "to")
+            from_period = _qs(qs, "from") or to_period
+            with sess["lock"]:
+                data = adapter.vouchers(_qs(qs, "acct") or None, from_period, to_period, page=_page(qs))
+            h._json(HTTPStatus.OK, data)
+        elif action == "assets":
+            with sess["lock"]:
+                data = adapter.assets(_qs(qs, "acct") or None, _qs(qs, "period") or None, page=_page(qs))
+            h._json(HTTPStatus.OK, data)
+        else:
+            h._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+    except NotImplementedError:
+        h._json(HTTPStatus.NOT_FOUND, {"error": f"平台 {meta['name']} 不支持该功能"})
+    except SessionError as e:
+        _session_error(h, e)
+    except BridgeError as e:
+        _bridge_error(h, e)
+    return True
+
+
+# ---------- POST ----------
+
+def handle_post(h, path: str) -> bool:
+    from .app import COOKIE_NAME, STORE
+
+    if path == "/api/fxy/login":
+        data = h._body()
+        base = (data.get("baseUrl") or "").strip().rstrip("/")
+        mobile = (data.get("mobile") or "").strip()
+        password = data.get("password") or ""
+        if not base.startswith(("http://", "https://")):
+            h._json(HTTPStatus.BAD_REQUEST, {"error": "服务器地址需以 http:// 或 https:// 开头"})
+            return True
+        if not mobile or not password:
+            h._json(HTTPStatus.BAD_REQUEST, {"error": "请输入纷析云账号和密码"})
+            return True
+        try:
+            fxy = FxyClient.login(base, mobile, password)
+        except BridgeError as e:
+            status = {"UNAUTHORIZED": HTTPStatus.UNAUTHORIZED, "CONFLICT": HTTPStatus.CONFLICT}.get(
+                e.code, HTTPStatus.BAD_GATEWAY)
+            h._json(status, {"error": str(e)})
+            return True
+        sid, sess = h._session()
+        cookie = None
+        if not sess:
+            sid, sess = STORE.create()
+            cookie = f"{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax"
+        sess["fxy"] = fxy
+        h._json(HTTPStatus.OK, {"user": fxy.user, "baseUrl": fxy.base}, cookie=cookie)
+        return True
+
+    if path == "/api/fxy/logout":
+        _, sess = h._session()
+        if sess:
+            sess["fxy"] = None
+        h._json(HTTPStatus.OK, {"ok": True})
+        return True
+
+    if path == "/api/import":
+        _import(h)
+        return True
+
+    m = _PLATFORM_ROUTE.match(path)
+    if not m:
+        return False
+    pid, action = m.group(1), m.group(2)
+    meta = _platform_meta(pid)
+    if not meta or not meta["available"]:
+        h._json(HTTPStatus.NOT_FOUND, {"error": f"平台 {pid} 暂不可用"})
+        return True
+
+    if action == "login":
+        _platform_login(h, pid, meta)
+        return True
+    if action == "logout":
+        _, sess = h._session()
+        if sess:
+            sess.get("platforms", {}).pop(pid, None)
+        h._json(HTTPStatus.OK, {"ok": True})
+        return True
+    h._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+    return True
+
+
+def _platform_login(h, pid: str, meta: dict) -> None:
+    from .app import COOKIE_NAME, STORE
+
+    data = h._body()
+    for field in meta["loginFields"]:
+        if not str(data.get(field["name"]) or "").strip():
+            h._json(HTTPStatus.BAD_REQUEST, {"error": f"请输入{field['label']}"})
+            return
+    sid, sess = h._session()
+    cookie = None
+    if not sess:
+        sid, sess = STORE.create()
+        cookie = f"{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax"
+    adapter = registry.create(pid)
+    try:
+        result = adapter.login(data)
+    except TwoFactorRequired as e:
+        h._json(HTTPStatus.CONFLICT, {"error": "该账号开启二次验证，无法纯 HTTP 登录", "detail": str(e)})
+        return
+    except BridgeError as e:
+        h._json(HTTPStatus.UNAUTHORIZED, {"error": str(e), "code": e.code})
+        return
+    except Exception as e:  # noqa: BLE001 - 网络异常统一报错
+        h._json(HTTPStatus.BAD_GATEWAY, {"error": f"{type(e).__name__}: {e}"})
+        return
+    sess.setdefault("platforms", {})[pid] = {
+        "adapter": adapter,
+        "account": data.get("account"),
+        "me": result,
+    }
+    h._json(HTTPStatus.OK, result, cookie=cookie)
+
+
+def _import(h) -> None:
+    """单账套导入编排：适配器本地拉取+清洗 -> 纷析云 push（平台无关）。"""
+    from .app import STORE
+
+    _, sess = h._session()
+    data = h._body()
+    pid = data.get("platform") or ""
+    meta = _platform_meta(pid)
+    if not meta or not meta["available"]:
+        h._json(HTTPStatus.BAD_REQUEST, {"error": "缺少或未知的来源平台"})
+        return
+    fxy = (sess or {}).get("fxy")
+    if not fxy:
+        h._json(HTTPStatus.UNAUTHORIZED, {"error": "请先授权纷析云账号"})
+        return
+    slot = STORE.platform_slot(sess, pid)
+    if not slot:
+        h._json(HTTPStatus.UNAUTHORIZED, {"error": f"请先登录{meta['name']}账号"})
+        return
+    if not data.get("acctId") or not data.get("companyName"):
+        h._json(HTTPStatus.BAD_REQUEST, {"error": "缺少账套或单位名称"})
+        return
+    adapter = slot["adapter"]
+    try:
+        with sess["lock"]:
+            ledger = adapter.fetch_ledger(str(data["acctId"]))
+    except BridgeError as e:
+        h._json(HTTPStatus.BAD_GATEWAY, {"error": f"{meta['name']}数据拉取失败：{e}"})
+        return
+    try:
+        payload = adapter.build_payload(ledger, data)
+    except BridgeError as e:
+        h._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
+        return
+    try:
+        fxy.push(payload)
+    except BridgeError as e:
+        h._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
+        return
+    except requests.RequestException as e:
+        h._json(HTTPStatus.BAD_GATEWAY, {"error": f"连接纷析云失败：{e}"})
+        return
+    h._json(HTTPStatus.OK, {
+        "ok": True,
+        "subjects": len(payload.subjects),
+        "vouchers": len(payload.vouchers),
+        "standard": payload.account_standard,
+    })

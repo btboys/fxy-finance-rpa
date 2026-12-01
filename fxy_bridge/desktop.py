@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import socket
 import sys
 import tempfile
@@ -15,7 +16,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 
-from .webapp import make_server
+from .server.app import make_server
 
 WINDOW_TITLE = os.environ.get("FXY_BRAND_NAME", "纷析云") + "旧账导入"
 
@@ -26,14 +27,26 @@ def _free_port() -> int:
         return sock.getsockname()[1]
 
 
-def _default_cookie_jar() -> str:
+def _data_dir(legacy: bool = False) -> str:
+    name = "JdyRpa" if legacy else "FxyBridge"
     if sys.platform == "darwin":
-        base = os.path.expanduser("~/Library/Application Support/JdyRpa")
-    elif os.name == "nt":
-        base = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "JdyRpa")
-    else:
-        base = os.path.expanduser("~/.local/share/jdy-rpa")
-    return os.path.join(base, "cookies.json")
+        return os.path.expanduser(f"~/Library/Application Support/{name}")
+    if os.name == "nt":
+        return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), name)
+    return os.path.expanduser("~/.local/share/jdy-rpa" if legacy else "~/.local/share/fxy-bridge")
+
+
+def _default_cookie_jar() -> str:
+    """会话落盘路径；首启自动迁移旧 JdyRpa 目录的 cookie，保住免登录。"""
+    jar = os.path.join(_data_dir(), "jdy-cookies.json")
+    legacy_jar = os.path.join(_data_dir(legacy=True), "cookies.json")
+    if not os.path.exists(jar) and os.path.exists(legacy_jar):
+        try:
+            os.makedirs(os.path.dirname(jar), exist_ok=True)
+            shutil.copy2(legacy_jar, jar)
+        except OSError:
+            pass
+    return jar
 
 
 def self_test() -> int:
@@ -49,7 +62,7 @@ def self_test() -> int:
         wb = urllib.request.urlopen(base + "/workbench.html", timeout=10).read().decode("utf-8")
         result["workbench_ok"] = "loginForm" in wb
         try:
-            urllib.request.urlopen(base + "/api/me", timeout=10)
+            urllib.request.urlopen(base + "/api/platforms/jdy/me", timeout=10)
             result["api_me_status"] = 200
         except urllib.error.HTTPError as exc:
             result["api_me_status"] = exc.code
@@ -59,7 +72,7 @@ def self_test() -> int:
         httpd.shutdown()
     ok = bool(result.get("html_ok")) and bool(result.get("workbench_ok")) and result.get("api_me_status") == 401
     result["ok"] = ok
-    path = os.path.join(tempfile.gettempdir(), "jdyrpa-selftest.json")
+    path = os.path.join(tempfile.gettempdir(), "fxybridge-selftest.json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False)
     print(json.dumps(result, ensure_ascii=False), file=sys.stderr)
@@ -69,7 +82,7 @@ def self_test() -> int:
 def main() -> int:
     if "--self-test" in sys.argv[1:]:
         return self_test()
-    os.environ.setdefault("JDY_COOKIE_JAR", _default_cookie_jar())
+    os.environ.setdefault("FXY_COOKIE_JAR", _default_cookie_jar())
     port = _free_port()
     httpd = make_server("127.0.0.1", port)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# macOS：产出 dist/JdyRpa.app（可再压成 zip 分发）
+# macOS：产出 dist/FxyBridge.app（可再压成 zip 分发）
 set -euo pipefail
 cd "$(dirname "$0")/.."
 python3 -m pip install -q -r requirements.txt pywebview pyinstaller
 python3 -m PyInstaller --noconfirm --clean --windowed \
-  --name JdyRpa \
-  --osx-bundle-identifier cn.jdy.accset \
+  --name FxyBridge \
+  --osx-bundle-identifier cn.fxy.bridge \
   --hidden-import webview.platforms.cocoa \
-  --add-data "jdy_rpa/static:jdy_rpa/static" \
+  --add-data "fxy_bridge/server/static:fxy_bridge/server/static" \
   run_desktop.py
-echo "done: dist/JdyRpa.app"
+echo "done: dist/FxyBridge.app"

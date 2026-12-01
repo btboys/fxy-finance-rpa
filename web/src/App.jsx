@@ -3,16 +3,16 @@ import { Button, Layout, Space, Typography } from "antd";
 import { api } from "./api.js";
 import { APP_NAME, BRAND } from "./brand.js";
 import Home from "./Home.jsx";
-import JdyBatch from "./JdyBatch.jsx";
+import ImportFlow from "./ImportFlow.jsx";
 
 const { Header, Content } = Layout;
 
 export default function App() {
-  const [view, setView] = useState("home");
+  const [platform, setPlatform] = useState(null);
   const [hasWorkbench, setHasWorkbench] = useState(false);
 
   useEffect(() => {
-    api.jdyMe().then(() => setHasWorkbench(true)).catch(() => {});
+    api.platformMe("jdy").then(() => setHasWorkbench(true)).catch(() => {});
   }, []);
 
   return (
@@ -33,9 +33,9 @@ export default function App() {
         )}
       </Header>
       <Content style={{ padding: 24, maxWidth: 980, width: "100%", margin: "0 auto" }}>
-        {view === "home"
-          ? <Home onJdy={() => setView("jdy")} />
-          : <JdyBatch onBack={() => setView("home")} />}
+        {platform === null
+          ? <Home onPick={setPlatform} />
+          : <ImportFlow platform={platform} onBack={() => setPlatform(null)} />}
       </Content>
     </Layout>
   );

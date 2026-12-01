@@ -16,12 +16,12 @@ jobs:
       - run: python3 -m pip install -r requirements.txt pywebview pyinstaller
       - run: bash packaging/build_macos.sh
       - name: self-test
-        run: ./dist/JdyRpa.app/Contents/MacOS/JdyRpa --self-test
-      - run: cd dist && ditto -c -k --sequesterRsrc --keepParent JdyRpa.app JdyRpa-macos.zip
+        run: ./dist/FxyBridge.app/Contents/MacOS/FxyBridge --self-test
+      - run: cd dist && ditto -c -k --sequesterRsrc --keepParent FxyBridge.app FxyBridge-macos.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: JdyRpa-macos
-          path: dist/JdyRpa-macos.zip
+          name: FxyBridge-macos
+          path: dist/FxyBridge-macos.zip
 
   windows:
     runs-on: windows-latest
@@ -35,8 +35,8 @@ jobs:
       - name: self-test
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "dist\JdyRpa.exe" -ArgumentList "--self-test" -Wait -PassThru
-          Get-Content "$env:TEMP\jdyrpa-selftest.json"
+          $p = Start-Process -FilePath "dist\FxyBridge.exe" -ArgumentList "--self-test" -Wait -PassThru
+          Get-Content "$env:TEMP\fxybridge-selftest.json"
           if ($p.ExitCode -ne 0) { throw "self-test failed (exit $($p.ExitCode))" }
       - name: installer
         shell: pwsh
@@ -47,7 +47,7 @@ jobs:
           & $iscc "packaging\windows_installer.iss"
       - uses: actions/upload-artifact@v4
         with:
-          name: JdyRpa-windows
+          name: FxyBridge-windows
           path: |
-            dist/JdyRpa.exe
-            dist/JdyRpa-Setup-*.exe
+            dist/FxyBridge.exe
+            dist/FxyBridge-Setup-*.exe

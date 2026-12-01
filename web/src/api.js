@@ -1,4 +1,4 @@
-// 本地客户端 HTTP API（Python webapp 提供，凭据不下发浏览器）
+// 本地客户端 HTTP API（Python 服务提供，凭据不下发浏览器）
 async function req(path, options = {}) {
   const res = await fetch(path, { credentials: "same-origin", ...options });
   let body = null;
@@ -14,11 +14,16 @@ const post = (path, data) => req(path, {
 });
 
 export const api = {
-  jdyMe: () => req("/api/me"),
+  // 来源平台（注册表驱动）
+  platforms: () => req("/api/platforms"),
+  platformMe: (id) => req(`/api/platforms/${id}/me`),
+  platformLogin: (id, d) => post(`/api/platforms/${id}/login`, d),
+  platformLogout: (id) => post(`/api/platforms/${id}/logout`, {}),
+  accounts: (id) => req(`/api/platforms/${id}/accounts`),
+  // 纷析云授权（目标系统）
   fxyMe: () => req("/api/fxy/me"),
   fxyLogin: (d) => post("/api/fxy/login", d),
   fxyLogout: () => post("/api/fxy/logout", {}),
-  jdyLogin: (d) => post("/api/fxy/jdy-login", d),
-  accounts: () => req("/api/fxy/accounts"),
-  importOne: (d) => post("/api/fxy/import", d),
+  // 导入编排（平台无关）
+  importOne: (d) => post("/api/import", d),
 };

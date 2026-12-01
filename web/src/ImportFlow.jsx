@@ -21,9 +21,11 @@ const STATUS_TAG = {
   ok: <Tag color="success">成功</Tag>,
 };
 
-export default function JdyBatch({ onBack }) {
+// 通用导入流程：授权纷析云 → 登录来源平台 → 勾选账套批量导入。
+// 平台名与登录表单字段由后端注册表（PlatformMeta）驱动。
+export default function ImportFlow({ platform, onBack }) {
   const [fxy, setFxy] = useState(null);
-  const [jdy, setJdy] = useState(null);
+  const [sess, setSess] = useState(null);
   const [accounts, setAccounts] = useState([]);
   const [names, setNames] = useState({});
   const [rowStd, setRowStd] = useState({});
@@ -40,10 +42,10 @@ export default function JdyBatch({ onBack }) {
     api.fxyMe().then((me) => {
       if (me.authorized) {
         setFxy({ user: me.user, baseUrl: me.baseUrl });
-        if (me.jdy) setJdy({ corpName: "精斗云会话已建立" });
+        if ((me.platforms || []).includes(platform.id)) setSess({ corpName: `${platform.name}会话已建立` });
       }
     }).catch(() => {});
-  }, []);
+  }, [platform.id]);
 
   const setLoad = (k, v) => setLoading((s) => ({ ...s, [k]: v }));
 
@@ -58,21 +60,21 @@ export default function JdyBatch({ onBack }) {
     finally { setLoad("fxy", false); }
   };
 
-  const onJdyLogin = async (v) => {
-    setLoad("jdy", true);
+  const onPlatformLogin = async (v) => {
+    setLoad("platform", true);
     try {
-      const d = await api.jdyLogin(v);
-      setJdy(d.corp || { corpName: "精斗云会话已建立" });
-      message.success("精斗云登录成功");
+      const d = await api.platformLogin(platform.id, v);
+      setSess(d.corp || { corpName: `${platform.name}会话已建立` });
+      message.success(`${platform.name}登录成功`);
     } catch (e) { message.error(e.message); }
-    finally { setLoad("jdy", false); }
+    finally { setLoad("platform", false); }
   };
 
   const loadAccounts = async () => {
     setLoad("acct", true);
     try {
-      const d = await api.accounts();
-      const list = d.accounts || [];
+      const d = await api.accounts(platform.id);
+      const list = (d.accounts && d.accounts.items) || [];
       setAccounts(list);
       setNames(Object.fromEntries(list.map((a) => [a.acctId, a.name || ""])));
       setRowStd(Object.fromEntries(list.map((a) => [a.acctId, a.standard || std])));
@@ -94,6 +96,7 @@ export default function JdyBatch({ onBack }) {
       setStatus((s) => ({ ...s, [a.acctId]: { state: "run" } }));
       try {
         await api.importOne({
+          platform: platform.id,
           acctId: a.acctId, companyName: (names[a.acctId] || a.name || "").trim(),
           accountStandard: rowStd[a.acctId] || std, vatType: vat,
           standardAuto: stdAuto[a.acctId] !== false,
@@ -114,7 +117,7 @@ export default function JdyBatch({ onBack }) {
 
   const columns = [
     {
-      title: "精斗云账套", dataIndex: "name",
+      title: `${platform.name}账套`, dataIndex: "name",
       render: (v, r) => <>{v} <Typography.Text type="secondary" style={{ fontSize: 11 }}>{r.acctId}</Typography.Text></>,
     },
     { title: "当前期间", dataIndex: "currentPeriod", width: 90 },
@@ -150,15 +153,15 @@ export default function JdyBatch({ onBack }) {
   return (
     <>
       <Typography.Link onClick={onBack}>← 返回平台选择</Typography.Link>
-      <Typography.Title level={4}>金蝶精斗云 · 批量导入</Typography.Title>
+      <Typography.Title level={4}>{platform.name} · 批量导入</Typography.Title>
       <Typography.Paragraph type="secondary">
-        精斗云是旧账来源之一。授权{BRAND}账号 → 登录精斗云 → 勾选账套批量导入，每个账套将在{BRAND}创建新账套并导入科目与全部期间凭证。
+        授权{BRAND}账号 → 登录{platform.name} → 勾选账套批量导入，每个账套将在{BRAND}创建新账套并导入科目与全部期间凭证。
       </Typography.Paragraph>
 
       <Steps
         size="small" style={{ marginBottom: 16 }}
-        current={fxy ? (jdy ? 2 : 1) : 0}
-        items={[{ title: `授权${BRAND}账号` }, { title: "登录精斗云" }, { title: "选择账套批量导入" }]}
+        current={fxy ? (sess ? 2 : 1) : 0}
+        items={[{ title: `授权${BRAND}账号` }, { title: `登录${platform.name}` }, { title: "选择账套批量导入" }]}
       />
 
       <Card size="small" title={`1 · 授权${BRAND}账号`} style={{ marginBottom: 12 }}>
@@ -187,23 +190,24 @@ export default function JdyBatch({ onBack }) {
         )}
       </Card>
 
-      <Card size="small" title="2 · 登录精斗云" style={{ marginBottom: 12 }}>
-        {jdy ? (
+      <Card size="small" title={`2 · 登录${platform.name}`} style={{ marginBottom: 12 }}>
+        {sess ? (
           <Space>
             <Tag color="success">已登录</Tag>
-            <span>{jdy.corpName}</span>
-            <Button size="small" onClick={() => setJdy(null)}>切换账号</Button>
+            <span>{sess.corpName}</span>
+            <Button size="small" onClick={() => setSess(null)}>切换账号</Button>
           </Space>
         ) : (
-          <Form layout="inline" onFinish={onJdyLogin}>
-            <Form.Item name="account" label="精斗云账号" rules={[{ required: true, message: "必填" }]}>
-              <Input style={{ width: 160 }} />
-            </Form.Item>
-            <Form.Item name="password" label="密码" rules={[{ required: true, message: "必填" }]}>
-              <Input.Password style={{ width: 160 }} />
-            </Form.Item>
+          <Form layout="inline" onFinish={onPlatformLogin}>
+            {(platform.loginFields || []).map((f) => (
+              <Form.Item key={f.name} name={f.name} label={f.label} rules={[{ required: true, message: "必填" }]}>
+                {f.type === "password"
+                  ? <Input.Password style={{ width: 160 }} />
+                  : <Input style={{ width: 160 }} />}
+              </Form.Item>
+            ))}
             <Form.Item>
-              <Button type="primary" htmlType="submit" loading={loading.jdy} disabled={!fxy}>登录</Button>
+              <Button type="primary" htmlType="submit" loading={loading.platform} disabled={!fxy}>登录</Button>
             </Form.Item>
           </Form>
         )}
@@ -220,7 +224,7 @@ export default function JdyBatch({ onBack }) {
           <span>纳税人类型</span>
           <Select value={vat} onChange={setVat} style={{ width: 140 }} disabled={running}
                   options={[{ value: "SMALL_SCALE", label: "小规模纳税人" }, { value: "COMMONLY", label: "一般纳税人" }]} />
-          <Button onClick={loadAccounts} loading={loading.acct} disabled={!jdy}>加载账套</Button>
+          <Button onClick={loadAccounts} loading={loading.acct} disabled={!sess}>加载账套</Button>
         </Space>
 
         {accounts.length > 0 && (

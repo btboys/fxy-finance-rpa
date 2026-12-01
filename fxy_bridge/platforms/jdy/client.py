@@ -26,6 +26,8 @@ import requests
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
+from ...core.errors import BridgeError, SessionError, TwoFactorRequired
+
 BASE_URL = "https://service.jdy.com"
 LOGIN_PAGE = BASE_URL + "/workbench/web/account.html"
 INDEX_PAGE = BASE_URL + "/workbench/web/index.html"
@@ -46,26 +48,11 @@ USER_AGENT = (
 )
 
 
-class JdyError(RuntimeError):
-    def __init__(self, message: str, code: str | None = None, payload: Any = None):
-        super().__init__(message)
-        self.code = code
-        self.payload = payload
-
-
-class TwoFactorRequired(JdyError):
-    """账号开启了二次验证，纯 HTTP 密码登录无法继续。"""
-
-
 VIP_HOST = "https://vip1-hz.jdy.com"
 ACCT_PRODUCT = "acct_v4"
 
 
 _AUX_CLASS_NAMES = {1: "客户", 2: "供应商", 3: "职员", 4: "存货", 5: "客户", 6: "部门"}
-
-
-class VipAuthError(JdyError):
-    """没有可用的云会计产品会话（未开通/未进入账套）。"""
 
 
 def _first_url(item: dict) -> str | None:
@@ -165,10 +152,10 @@ class JdyClient:
         try:
             body = resp.json()
         except ValueError:
-            raise JdyError(f"非 JSON 响应 ({resp.status_code}): {resp.text[:300]}")
+            raise BridgeError(f"非 JSON 响应 ({resp.status_code}): {resp.text[:300]}")
         code = body.get("errcode", body.get("code"))
         if str(code) != "0":
-            raise JdyError(body.get("description") or body.get("message") or "接口返回错误", str(code), body)
+            raise BridgeError(body.get("description") or body.get("message") or "接口返回错误", str(code), body)
         return body.get("data")
 
     # ---------- 登录 ----------
@@ -202,7 +189,7 @@ class JdyClient:
         if data.get("twoFactorTipType"):
             raise TwoFactorRequired("账号需要二次验证 (twoFactorTipType)", payload=data)
         if not self.s.cookies.get("jdySessionId"):
-            raise JdyError("登录响应未下发 jdySessionId", payload=data)
+            raise BridgeError("登录响应未下发 jdySessionId", payload=data)
 
         result = LoginResult(uid=data.get("uid"), raw_login=data)
         result.raw_corp = self._finish_sso()
@@ -265,14 +252,14 @@ class JdyClient:
             timeout=self.timeout,
         )
         if resp.status_code in (301, 302, 303, 307):
-            raise VipAuthError("云会计会话无效，需要先进入账套")
+            raise SessionError("云会计会话无效，需要先进入账套")
         try:
             body = resp.json()
         except ValueError:
-            raise VipAuthError(f"账套接口返回非 JSON ({resp.status_code})")
+            raise SessionError(f"账套接口返回非 JSON ({resp.status_code})")
         data = body.get("data") or {}
         if "items" not in data or body.get("msg") not in (None, "操作成功"):
-            raise VipAuthError(body.get("msg") or str(body)[:200], payload=body)
+            raise SessionError(body.get("msg") or str(body)[:200], payload=body)
         return data
 
     def cloud_service(self) -> dict | None:
@@ -307,17 +294,17 @@ class JdyClient:
         self._clear_vip_cookies()
         item = self.cloud_service()
         if not item:
-            raise VipAuthError("当前企业未开通云会计/进销存服务")
+            raise SessionError("当前企业未开通云会计/进销存服务")
         service_id = item.get("serviceId") or item.get("accountId")
         if not service_id:
-            raise VipAuthError("服务项缺少 serviceId", payload=item)
+            raise SessionError("服务项缺少 serviceId", payload=item)
         data = self.api("POST", "/workbench/api/service/service/enter", {"serviceId": str(service_id)}) or {}
         url = data.get("url")
         if not url:
-            raise VipAuthError("进入服务未返回入口地址", payload=data)
+            raise SessionError("进入服务未返回入口地址", payload=data)
         self.get(url, allow_redirects=True)  # 落到 vip1-hz，拿到产品会话 cookie
         if not self.s.cookies.get("app-token"):
-            raise VipAuthError("进入服务后未获得 app-token", payload=data)
+            raise SessionError("进入服务后未获得 app-token", payload=data)
         self.post(
             VIP_HOST + "/acct/employee.do?m=findCurrentEmp",
             headers={"X-Requested-With": "XMLHttpRequest", "Referer": VIP_HOST + "/mulAcct/dist/index.html"},
@@ -342,11 +329,11 @@ class JdyClient:
         data = self.enter_cloud_accounting()
         items = (data or {}).get("items") or []
         if not items:
-            raise VipAuthError("账套列表为空")
+            raise SessionError("账套列表为空")
         if account_id:
             item = next((i for i in items if str(i.get("acctId")) == str(account_id)), None)
             if item is None:
-                raise VipAuthError(f"账套 {account_id} 不在列表中", payload=items)
+                raise SessionError(f"账套 {account_id} 不在列表中", payload=items)
         else:
             item = items[0]
         headers = {"Origin": VIP_HOST, "Referer": VIP_HOST + "/mulAcct/dist/index.html", "Content-Type": "application/json"}
@@ -359,7 +346,7 @@ class JdyClient:
         ).json()
         tokens = (ex or {}).get("data") or {}
         if not tokens.get("refresh_token"):
-            raise VipAuthError("exchangeToken 未返回 refresh_token", payload=ex)
+            raise SessionError("exchangeToken 未返回 refresh_token", payload=ex)
         start_url = item.get("url") or ""
         sep = "&" if "?" in start_url else "?"
         self.s.get(
@@ -375,7 +362,7 @@ class JdyClient:
         ).json()
         token = (((refreshed or {}).get("data") or {}).get("access_token")) or ""
         if not token:
-            raise VipAuthError("刷新产品 token 失败", payload=refreshed)
+            raise SessionError("刷新产品 token 失败", payload=refreshed)
         self.account_id = str(item.get("acctId"))
         self._fi_base = f"{VIP_HOST}/jdy-fi/{self.account_id}"
         self._fi_token = token
@@ -388,7 +375,7 @@ class JdyClient:
     def fi(self, method: str, path: str, body: Any = None, params: dict | None = None) -> Any:
         base = getattr(self, "_fi_base", None)
         if not base:
-            raise VipAuthError("尚未进入账套，请先调用 open_account()")
+            raise SessionError("尚未进入账套，请先调用 open_account()")
         resp = self.s.request(
             method,
             base + path,
@@ -400,9 +387,9 @@ class JdyClient:
         try:
             data = resp.json()
         except ValueError:
-            raise JdyError(f"账套接口返回非 JSON ({resp.status_code})")
+            raise BridgeError(f"账套接口返回非 JSON ({resp.status_code})")
         if str(data.get("errcode")) != "0":
-            raise JdyError(data.get("description") or data.get("msg") or "账套接口错误", str(data.get("errcode")), data)
+            raise BridgeError(data.get("description") or data.get("msg") or "账套接口错误", str(data.get("errcode")), data)
         return data.get("data")
 
     def vouchers(
@@ -472,7 +459,7 @@ class JdyClient:
     def account_info(self) -> dict:
         """账套基本信息：GET /basedata/initParams?m=getSystemParams（需已 open_account）。"""
         if not getattr(self, "_fi_base", None):
-            raise VipAuthError("尚未进入账套，请先调用 open_account()")
+            raise SessionError("尚未进入账套，请先调用 open_account()")
         resp = self.s.get(
             VIP_HOST + "/basedata/initParams",
             params={"m": "getSystemParams"},
@@ -481,7 +468,7 @@ class JdyClient:
         )
         body = resp.json()
         if body.get("msg") not in (None, "操作成功"):
-            raise JdyError(body.get("msg") or "账套信息读取失败", payload=body)
+            raise BridgeError(body.get("msg") or "账套信息读取失败", payload=body)
         return body.get("data") or {}
 
     def base_data(self) -> dict:

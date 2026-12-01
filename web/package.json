@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "rm -rf ../jdy_rpa/static/assets && vite build",
+    "build": "rm -rf ../fxy_bridge/server/static/assets && vite build",
     "preview": "vite preview"
   },
   "dependencies": {

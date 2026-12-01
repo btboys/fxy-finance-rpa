@@ -1,16 +1,17 @@
-; Inno Setup：把 dist\JdyRpa.exe 打成安装包（可选）
+; Inno Setup：把 dist\FxyBridge.exe 打成安装包（可选）
+; AppId 沿用旧版 GUID，保证 JdyRpa 老安装可原地升级
 #define AppName "纷析云旧账导入"
-#define AppExe "JdyRpa.exe"
-#define AppVer "0.4.1"
+#define AppExe "FxyBridge.exe"
+#define AppVer "0.5.0"
 
 [Setup]
 AppId={{7F1C3B52-2B7E-4A6E-9C1D-9A0B5E6C4D21}
 AppName={#AppName}
 AppVersion={#AppVer}
-DefaultDirName={autopf}\JdyRpa
+DefaultDirName={autopf}\FxyBridge
 DefaultGroupName={#AppName}
 OutputDir=..\dist
-OutputBaseFilename=JdyRpa-Setup-{#AppVer}
+OutputBaseFilename=FxyBridge-Setup-{#AppVer}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

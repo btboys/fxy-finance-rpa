@@ -1,7 +1,7 @@
 # 精斗云接口文档（实测版）
 
 > 所有接口均在本仓库代码中以纯 HTTP 复刻，调用示例来自真实账号实测（2026-11）。
-> 代码实现：`jdy_rpa/client.py`；CLI：`jdy_rpa/cli.py`；本地 HTTP 服务：`jdy_rpa/webapp.py`。
+> 代码实现：`fxy_bridge/platforms/jdy/client.py`；适配器：`fxy_bridge/platforms/jdy/adapter.py`；CLI：`fxy_bridge/cli.py`；本地 HTTP 服务：`fxy_bridge/server/`。
 
 ## 0. 主机与凭据
 
@@ -385,22 +385,26 @@ POST /fa/v1/card/list
 
 ## 6. 本仓库的 HTTP 服务（本地 `127.0.0.1:8765`）
 
-会话：登录成功下发 `HttpOnly` cookie `jdy_sid`；服务端内存保存 `JdyClient`（含全部 jdy cookie / token）。
+会话：登录成功下发 `HttpOnly` cookie `fxy_sid`；服务端内存按平台分槽保存适配器（精斗云槽含 `JdyClient` 全部 cookie / token）。
 启动时若 cookie 文件有效会 `restore_session()` 免登录。
 
 | 方法 | 路径 | 入参 | 返回 |
 |---|---|---|---|
-| POST | `/api/login` | `{"account","password"}` | `{corp, services}`，下发 `jdy_sid` |
-| GET | `/api/me` | — | `{corp, services}`；无会话但 cookie 文件有效时自动恢复并下发 sid |
-| GET | `/api/accounts` | — | `{accounts:{total, items:[{acctId,number,name,year,period,modifyName,modifyTime}]}}`；产品会话缺失时抛 409 并附 `raw` 服务项 |
-| GET | `/api/basedata` | `?acct=<acctId>` | `{account, info, counts, data}`，`data` 含 §4 十项 + `auxItemsByClass` / `financeBalances` |
-| GET | `/api/assets` | `?acct=&period=&page=` | `{period, records, pages, page, types:[…], rows:[…]}`（卡片 + 类别） |
-| GET | `/api/vouchers` | `?acct=&from=&to=&page=` | `{records, pages, page, totalDebit, totalCredit, rows:[…]}`（行已归一化） |
-| POST | `/api/logout` | — | 清除会话 |
+| POST | `/api/platforms/jdy/login` | `{"account","password"}` | `{corp, services}`，下发 `fxy_sid` |
+| GET | `/api/platforms/jdy/me` | — | `{corp, services}`；无会话但 cookie 文件有效时自动恢复并下发 sid |
+| GET | `/api/platforms/jdy/accounts` | — | `{accounts:{total, items:[{acctId,number,name,year,period,currentPeriod,modifyName,modifyTime,standard}]}}`；产品会话缺失时抛 409 并附 `raw` 服务项 |
+| GET | `/api/platforms/jdy/basedata` | `?acct=<acctId>` | `{account, info, counts, data}`，`data` 含 §4 十项 + `auxItemsByClass` / `financeBalances` |
+| GET | `/api/platforms/jdy/assets` | `?acct=&period=&page=` | `{period, records, pages, page, types:[…], rows:[…]}`（卡片 + 类别） |
+| GET | `/api/platforms/jdy/vouchers` | `?acct=&from=&to=&page=` | `{records, pages, page, totalDebit, totalCredit, rows:[…]}`（行已归一化） |
+| POST | `/api/platforms/jdy/logout` | — | 清除精斗云会话槽 |
+
+导入桥接（平台无关）：`POST /api/fxy/login` 授权纷析云账号后，`POST /api/import`
+`{"platform":"jdy","acctId","companyName","vatType","accountStandard","standardAuto"}`
+在客户端本地拉取+清洗，push 到纷析云 `/sync/jdy/push`。详见 [ARCHITECTURE.md](../ARCHITECTURE.md)。
 
 错误约定：`401` 未登录，`409` 产品/账套会话不可用（`raw` 带原始服务项或错误体），`502` 上游接口错误（`code` 为 jdy 错误码）。
 
-并发：会话内 `threading.Lock` 串行化 `basedata/vouchers`，`open_account()` 同账套 5 分钟内复用入口，避免重叠进入互相顶掉 VIP 会话。
+并发：会话内 `threading.Lock` 串行化平台接口，`open_account()` 同账套 5 分钟内复用入口，避免重叠进入互相顶掉 VIP 会话。
 
 ---
 
@@ -408,18 +412,20 @@ POST /fa/v1/card/list
 
 ```bash
 # 登录并保存 cookie（权限 600）
-JDY_PASSWORD='***' python3 -m jdy_rpa login --account 18676037292
+JDY_PASSWORD='***' python3 -m fxy_bridge login --account 18676037292
 
-python3 -m jdy_rpa whoami
-python3 -m jdy_rpa services --shared
-python3 -m jdy_rpa accounts                      # 账套列表（无产品会话时自动进入云会计）
-python3 -m jdy_rpa basedata --acct 79434914931206        # 基础资料摘要
-python3 -m jdy_rpa basedata --acct 79434914931206 --json # 完整 JSON
-python3 -m jdy_rpa web --port 8765               # 本地界面
-python3 -m jdy_rpa desktop                       # 桌面窗口（需 pywebview）
+python3 -m fxy_bridge whoami
+python3 -m fxy_bridge services --shared
+python3 -m fxy_bridge accounts                      # 账套列表（无产品会话时自动进入云会计）
+python3 -m fxy_bridge basedata --acct 79434914931206        # 基础资料摘要
+python3 -m fxy_bridge basedata --acct 79434914931206 --json # 完整 JSON
+python3 -m fxy_bridge web --port 8765               # 本地界面
+python3 -m fxy_bridge desktop                       # 桌面窗口（需 pywebview）
 ```
 
-环境变量：`JDY_ACCOUNT` / `JDY_PASSWORD`、`JDY_COOKIE_FILE`（工作台 cookie）、`JDY_COOKIE_JAR`（桌面端默认落盘位置）、`JDY_VIP_COOKIE`（云会计 cookie 调试夹具）、`JDY_VIP_APP_TOKEN`。
+安装发行包后等价命令为 `fxy ...`；`--platform` 选择来源平台（默认 `jdy`）。
+
+环境变量：`JDY_ACCOUNT` / `JDY_PASSWORD`、`JDY_COOKIE_FILE`（工作台 cookie）、`FXY_COOKIE_JAR`（桌面端默认落盘位置，兼容旧名 `JDY_COOKIE_JAR`）、`JDY_VIP_COOKIE`（云会计 cookie 调试夹具）、`JDY_VIP_APP_TOKEN`。
 
 ---
 

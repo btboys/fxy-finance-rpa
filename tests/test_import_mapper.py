@@ -1,7 +1,8 @@
-"""客户端清洗模块自检（样例取自 jdy-rpa docs/JDY-API.md 实测返回）。"""
+"""客户端清洗模块自检（样例取自 docs/platforms/jdy.md 实测返回）。"""
 import unittest
 
-from jdy_rpa.import_mapper import clean_subjects, clean_vouchers, detect_standard, infer_encoding
+from fxy_bridge.core.standard import detect_standard, infer_encoding
+from fxy_bridge.platforms.jdy.mapper import clean_subjects, clean_vouchers
 
 ACCOUNT_ROW = {
     "id": "134007241749910", "number": "1001", "name": "库存现金", "level": 1,

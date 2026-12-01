@@ -265,7 +265,7 @@ $("loginForm").addEventListener("submit", async (ev) => {
   const btn = $("loginBtn");
   btn.disabled = true; btn.textContent = "登录中…";
   try {
-    const me = await api("/api/login", {
+    const me = await api("/api/platforms/jdy/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ account: $("account").value.trim(), password: $("password").value }),
@@ -280,7 +280,7 @@ $("loginForm").addEventListener("submit", async (ev) => {
 });
 
 async function boot() {
-  try { enterApp(await api("/api/me")); } catch { /* 未登录 */ }
+  try { enterApp(await api("/api/platforms/jdy/me")); } catch { /* 未登录 */ }
 }
 
 /* ---------- 应用 ---------- */
@@ -301,7 +301,7 @@ function enterApp(me) {
 async function loadAccounts() {
   $("acctList").innerHTML = '<div class="empty">加载账套…</div>';
   try {
-    const data = await api("/api/accounts");
+    const data = await api("/api/platforms/jdy/accounts");
     state.accounts = data.accounts.items || [];
     const total = data.accounts.total ?? state.accounts.length;
     $("firmMeta").textContent = `${total} 个账套 · ${$("certPill").textContent}`;
@@ -351,7 +351,7 @@ async function selectAccount(acctId) {
   $("pane").innerHTML = '<div class="empty">加载基础资料…</div>';
   $("tabMeta").textContent = "";
   try {
-    const data = await api(`/api/basedata?acct=${encodeURIComponent(acctId)}`);
+    const data = await api(`/api/platforms/jdy/basedata?acct=${encodeURIComponent(acctId)}`);
     state.bd = data.data; state.info = data.info || {};
     renderMeta();
     resetVoucherPeriod();
@@ -423,7 +423,7 @@ async function loadVouchers() {
   $("vchMeta").textContent = "";
   try {
     const q = new URLSearchParams({ acct: state.acct, from: state.vch.from, to: state.vch.to, page: String(state.vch.page) });
-    const d = await api(`/api/vouchers?${q}`);
+    const d = await api(`/api/platforms/jdy/vouchers?${q}`);
     state.vch.pages = d.pages || 1;
     state.vch.records = d.records || 0;
     state.vch.page = d.page || 1;
@@ -539,7 +539,7 @@ async function loadAssets() {
   try {
     const period = (state.info && state.info.CURPERIOD) || "";
     const q = new URLSearchParams({ acct: state.acct, period: String(period), page: "1" });
-    const d = await api(`/api/assets?${q}`);
+    const d = await api(`/api/platforms/jdy/assets?${q}`);
     state.assets = d;
     $("tabMeta").textContent = `期间 ${d.period} · 卡片 ${d.records ?? 0} · 类别 ${(d.types || []).length}`;
     const rows = d.rows || [];
@@ -604,7 +604,7 @@ $("refreshBtn").addEventListener("click", () => {
   if (state.acct) selectAccount(state.acct); else loadAccounts();
 });
 $("logoutBtn").addEventListener("click", async () => {
-  await api("/api/logout", { method: "POST" }).catch(() => {});
+  await api("/api/platforms/jdy/logout", { method: "POST" }).catch(() => {});
   location.reload();
 });
 
