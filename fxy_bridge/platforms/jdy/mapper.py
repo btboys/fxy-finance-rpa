@@ -75,3 +75,55 @@ def load_all_vouchers(client, to_period: str, from_period: str = "200001", page_
             break
         page += 1
     return all_rows
+
+
+def _num(value) -> float:
+    try:
+        return float(str(value).strip() or 0)
+    except ValueError:
+        return 0.0
+
+
+def _leaf_balance_rows(rows: list[dict]):
+    """展开嵌套 child：父级（detail=0）余额为聚合值，真实期初在末级行；服务端按末级汇总。"""
+    for row in rows:
+        children = row.get("child") or []
+        if children:
+            yield from _leaf_balance_rows(children)
+        else:
+            yield row
+
+
+def clean_balances(rows: list[dict]) -> list[dict]:
+    """精斗云财务初始余额行 -> 导入期初字段（服务端 BalanceInitiaJdyImportVo，英文键）。
+
+    finance/balance 返回启用前期初（行内 yearPeriod 即账套启用期间），与全量凭证配合不重复计算。
+    递归展开 child 取末级科目级（itemId=0）非零行；辅助核算维度期初暂不展开。
+    """
+    out = []
+    for row in _leaf_balance_rows(rows):
+        if str(row.get("itemId") or "0") != "0":
+            continue
+        begin = _num(row.get("beginBalance"))
+        ytd_debit = _num(row.get("ytdDebit"))
+        ytd_credit = _num(row.get("ytdCredit"))
+        if not (begin or ytd_debit or ytd_credit):
+            continue
+        vo = {
+            "code": str(row.get("number") or "").strip(),
+            "name": str(row.get("name") or "").strip(),
+            "balanceDirection": str(row.get("dcType") or "").strip(),
+            "beginBalance": begin,
+            "yearTotalDebit": ytd_debit,
+            "yearTotalCredit": ytd_credit,
+            "yearTotal": _num(row.get("ytdBeginBalance")),
+        }
+        qty = _num(row.get("beginQty"))
+        if qty:
+            vo["beginQuantity"] = qty
+        currency = str(row.get("cur") or "").strip()
+        if currency and currency.upper() != "RMB":
+            vo["currency"] = currency
+            vo["originalCurrency"] = _num(row.get("beginBalanceFor"))
+        out.append(vo)
+    return out

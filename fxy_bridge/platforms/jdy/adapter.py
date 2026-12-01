@@ -15,7 +15,7 @@ from ...core.model import ImportPayload
 from ...core.standard import detect_standard
 from ..base import LoginField, PlatformAdapter, PlatformMeta
 from .client import JdyClient
-from .mapper import clean_subjects, clean_vouchers, load_all_vouchers
+from .mapper import clean_balances, clean_subjects, clean_vouchers, load_all_vouchers
 
 
 def _rows(data: Any) -> list:
@@ -161,14 +161,16 @@ class JdyAdapter(PlatformAdapter):
         to_period = str(info.get("CURPERIOD") or "").strip()
         if not to_period:
             to_period = datetime.date.today().strftime("%Y%m")
+        init = getattr(self.client, "init_data", None)
         return {
             "info": info,
-            "init": getattr(self.client, "init_data", None) or {},
+            "init": init if isinstance(init, dict) else {},
             "to_period": to_period,
             "accounts": _rows(self.client.fi("GET", "/bs/v1/account/list", params={"expand": "true"})),
             "aux_classes": _rows(self.client.fi("GET", "/gl/v1/itemClass")),
             "acct_classes": _rows(self.client.fi("GET", "/bs/v1/account-class")),
             "vouchers": load_all_vouchers(self.client, to_period),
+            "balances": self.client.finance_balances(),
         }
 
     def build_payload(self, ledger: dict, opts: dict) -> ImportPayload:
@@ -192,6 +194,7 @@ class JdyAdapter(PlatformAdapter):
             company_name=opts["companyName"],
             subjects=subjects,
             vouchers=vouchers,
+            balances=clean_balances(ledger.get("balances") or []),
             vat_type=opts.get("vatType") or "SMALL_SCALE",
             account_standard=standard,
         )

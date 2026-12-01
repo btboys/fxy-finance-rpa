@@ -263,7 +263,7 @@ app-token: <token>
 | 凭证字 | `/bs/v1/vch-group` | 1 条 | `name:"记"`, `prefix:"记账凭证"`, `digit:1` |
 | 币别 | `/bs/v1/currency` | 1–30 条 | `id/name/number/rate` |
 | 辅助核算项目 | `/gl/v1/item/page?page=1&rows=500&itemClassId=<1..6>` | 按类别 | 行内含 `itemClassName`（1 客户 / 2 职员 / 5 供应商 / 6 部门，以接口返回为准） |
-| 财务初始余额 | `/gl/v1/finance/balance?expand=false&classId=<1..5>&showCur=false` | 32/12/5/5/13 | 行含 `accountId/beginBalance/beginBalanceFor/dc/dcType/…` |
+| 财务初始余额（启用前期初） | `/gl/v1/finance/balance?expand=false&classId=<1..5>&showCur=false` | 32/12/5/5/13 | 行含 `number/name/accountId/beginBalance/beginBalanceFor/beginQty/dcType/cur/yearPeriod/ytdDebit/ytdCredit/ytdBeginBalance/…` |
 | 现金流量初始余额 | `/bs/v1/cash-flow` | 25–36 条 | 行含 `reportItem/name/balance/dc/order/…` |
 | 现金流量项目树 | `/rpt/v1/cashflow/item` | 3 棵顶级 | 经营/投资/筹资 |
 | 往来科目 | `/gl/v1/current-account` | 6 条 | `number/name/fullName` |
@@ -401,7 +401,11 @@ POST /fa/v1/card/list
 导入桥接（平台无关）：`POST /api/fxy/login` 授权纷析云账号后，`POST /api/import`
 `{"platform":"jdy","acctId","companyName","vatType","accountStandard","standardAuto"}`
 在客户端本地拉取+清洗，push 到纷析云 `/sync/jdy/push`。详见 [ARCHITECTURE.md](../ARCHITECTURE.md)。
-push 契约支持可选 `balances`（期初余额）；精斗云客户端维持「全量凭证重建历史、期初不导入」语义，暂不推送。
+push 契约支持可选 `balances`（期初余额）；精斗云客户端取 finance/balance **启用前期初**随导入推送。
+实测语义确认：有 24/694 张凭证历史的账套该接口仍返回建账录入值（全零），行内 `yearPeriod`=启用期间；
+`period` 参数被忽略、`showCur` 为币别开关。启用前期初 + 全量凭证重建不重复计算。
+`expand=false` 时父级行（detail=0）余额为聚合值且嵌套 `child` 末级行——清洗递归展开只取末级，
+服务端按末级汇总回父级（实测 1002 银行存款 25.97 经 100201 正确汇总）。辅助核算维度期初暂不展开。
 
 错误约定：`401` 未登录，`409` 产品/账套会话不可用（`raw` 带原始服务项或错误体），`502` 上游接口错误（`code` 为 jdy 错误码）。
 

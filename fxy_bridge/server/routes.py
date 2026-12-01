@@ -267,10 +267,16 @@ def _import(h) -> None:
     except BridgeError as e:
         h._json(HTTPStatus.BAD_GATEWAY, {"error": f"{meta['name']}数据拉取失败：{e}"})
         return
+    except Exception as e:  # noqa: BLE001 - 适配器异常统一 502，不断连接
+        h._json(HTTPStatus.BAD_GATEWAY, {"error": f"{meta['name']}数据拉取失败：{type(e).__name__}: {e}"})
+        return
     try:
         payload = adapter.build_payload(ledger, data)
     except BridgeError as e:
         h._json(HTTPStatus.BAD_GATEWAY, {"error": str(e)})
+        return
+    except Exception as e:  # noqa: BLE001
+        h._json(HTTPStatus.BAD_GATEWAY, {"error": f"{meta['name']}数据清洗失败：{type(e).__name__}: {e}"})
         return
     try:
         fxy.push(payload)

@@ -29,6 +29,8 @@ JDY_VOUCHER_ROW = {"voucherNo": "记-1", "date": "2025-01-31", "explanation": "�
 class FakeJdyClient:
     """替身精斗云客户端：架构要求拉取在客户端本地执行，测试以替身验证清洗+push 链路。"""
 
+    init_data = True  # 真实 /sys/v1/init 可能返回 bool，适配器须强转 dict
+
     def login(self, account, password):
         return None
 
@@ -58,6 +60,11 @@ class FakeJdyClient:
 
     def vouchers(self, from_period, to_period, page=1, page_size=50):
         return {"rows": [JDY_VOUCHER_ROW], "totalPage": 1}
+
+    def finance_balances(self):
+        return [{"number": "1001", "name": "库存现金", "dcType": "借", "itemId": "0",
+                 "beginBalance": "500", "beginBalanceFor": "500", "beginQty": "0", "cur": "RMB",
+                 "ytdDebit": "0", "ytdCredit": "0", "ytdBeginBalance": "500"}]
 
 
 class FakeJdyAdapter(JdyAdapter):
@@ -188,6 +195,8 @@ class FxyBridgeTest(unittest.TestCase):
         self.assertEqual(pushed["subjects"][0]["cash"], "是")
         self.assertEqual(pushed["vouchers"][0]["借方金额"], 100.0)
         self.assertEqual(pushed["vouchers"][1]["贷方金额"], 100.0)
+        self.assertEqual(len(pushed["balances"]), 1)
+        self.assertEqual(pushed["balances"][0]["beginBalance"], 500.0)
 
         # 5. 解除授权后导入拒绝
         s.post(base + "/api/fxy/logout")

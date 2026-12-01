@@ -2,7 +2,7 @@
 import unittest
 
 from fxy_bridge.core.standard import detect_standard, infer_encoding
-from fxy_bridge.platforms.jdy.mapper import clean_subjects, clean_vouchers
+from fxy_bridge.platforms.jdy.mapper import clean_balances, clean_subjects, clean_vouchers
 
 ACCOUNT_ROW = {
     "id": "134007241749910", "number": "1001", "name": "库存现金", "level": 1,
@@ -58,6 +58,36 @@ class ImportMapperTest(unittest.TestCase):
         self.assertEqual(out[0]["借方金额"], 210218.52)
         self.assertNotIn("贷方金额", out[0])
         self.assertEqual(out[1]["贷方金额"], 210218.52)
+
+    def test_期初余额清洗(self):
+        row = {"accountId": "359358011842985", "number": "1001", "name": "库存现金",
+               "dcType": "借", "beginBalance": "30211.63", "beginBalanceFor": "30211.63",
+               "beginQty": "0", "cur": "RMB", "itemId": "0", "yearPeriod": 201601,
+               "ytdDebit": "0", "ytdCredit": "0", "ytdBeginBalance": "30211.63"}
+        aux = dict(row, number="1122", itemId="100")
+        zero = dict(row, number="1002", beginBalance="0")
+        fc = dict(row, number="100201", cur="USD", beginBalance="700", beginBalanceFor="100", beginQty="2")
+        out = clean_balances([row, aux, zero, fc])
+        self.assertEqual(len(out), 2)  # 辅助维度行与全零行跳过
+        self.assertEqual(out[0]["code"], "1001")
+        self.assertEqual(out[0]["beginBalance"], 30211.63)
+        self.assertEqual(out[0]["balanceDirection"], "借")
+        self.assertEqual(out[0]["yearTotal"], 30211.63)
+        self.assertNotIn("currency", out[0])
+        self.assertEqual(out[1]["currency"], "USD")
+        self.assertEqual(out[1]["originalCurrency"], 100.0)
+        self.assertEqual(out[1]["beginQuantity"], 2.0)
+
+    def test_期初余额展开嵌套child取末级(self):
+        child = {"number": "100201", "name": "农业银行", "dcType": "借", "itemId": "0",
+                 "beginBalance": "25.97", "beginBalanceFor": "25.97", "cur": "RMB",
+                 "ytdDebit": "0", "ytdCredit": "0", "ytdBeginBalance": "25.97", "detail": 1}
+        parent = {"number": "1002", "name": "银行存款", "dcType": "借", "itemId": "0",
+                  "beginBalance": "25.97", "cur": "RMB", "detail": 0, "child": [child]}
+        out = clean_balances([parent])
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["code"], "100201")  # 父级聚合值不导入，服务端按末级汇总
+        self.assertEqual(out[0]["beginBalance"], 25.97)
 
 
 if __name__ == "__main__":

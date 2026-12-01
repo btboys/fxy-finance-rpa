@@ -471,6 +471,22 @@ class JdyClient:
             raise BridgeError(body.get("msg") or "账套信息读取失败", payload=body)
         return body.get("data") or {}
 
+    def finance_balances(self) -> list:
+        """财务初始余额（启用前期初，实测确认：有凭证历史的账套此值不变）。
+
+        按科目类别 1..5 取数，行含 number/name/dcType/beginBalance/beginBalanceFor/
+        beginQty/cur/ytdDebit/ytdCredit/ytdBeginBalance 等。
+        """
+        out = []
+        for class_id in (1, 2, 3, 4, 5):
+            data = self.fi(
+                "GET",
+                "/gl/v1/finance/balance",
+                params={"expand": "false", "classId": class_id, "showCur": "false"},
+            )
+            out.extend((data or {}).get("rows") or [])
+        return out
+
     def base_data(self) -> dict:
         """基础资料：科目 / 科目类别 / 凭证字 / 币别 / 辅助核算 / 现金流量项目 / 往来科目。"""
         kinds = {
