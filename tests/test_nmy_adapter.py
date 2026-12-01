@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import requests
 
+from fxy_bridge.core.errors import SessionError
 from fxy_bridge.platforms import registry
 from fxy_bridge.platforms.nmy.adapter import NmyAdapter
 from fxy_bridge.platforms.nmy.mapper import clean_balances, clean_subjects, clean_vouchers, map_standard
@@ -105,6 +106,7 @@ class FakeNmyClient:
     def __init__(self):
         self.account = None
         self.appasid = None
+        self.expired = False
 
     def login(self, account, password):
         self.account = account
@@ -118,6 +120,8 @@ class FakeNmyClient:
                                  "accountStandard": 1, "asStartYear": 2025, "asStartMonth": 1}]}
 
     def switch_account(self, asid):
+        if self.expired:
+            raise SessionError("柠檬云登录已失效（410）：可能是账号在其他端登录，或会话已过期，请重新登录", "SESSION_EXPIRED")
         self.appasid = f"{asid}X"
         return {"appAsid": self.appasid}
 
@@ -244,6 +248,29 @@ class NmyBridgeTest(unittest.TestCase):
         r = s.post(self.base + "/api/import", json={
             "platform": "nmy", "acctId": 9001, "companyName": "账套A"})
         self.assertEqual(r.status_code, 401)
+
+    def test_会话失效返回401并清平台槽(self):
+        """柠檬云单会话被其他端顶掉：导入返回 401 + relogin，且本地会话槽被清除，避免后续重试。"""
+        s = requests.Session()
+        s.post(self.base + "/api/fxy/login", json={
+            "baseUrl": self.fxy_base, "mobile": "13800000000", "password": "pwd"})
+        s.post(self.base + "/api/platforms/nmy/login", json={"account": "u", "password": "p"})
+        # 让替身客户端模拟 token 被顶掉
+        slot = self._current_slot(s)
+        slot["adapter"].client.expired = True
+
+        r = s.post(self.base + "/api/import", json={
+            "platform": "nmy", "acctId": 9001, "companyName": "账套A"})
+        self.assertEqual(r.status_code, 401, r.text)
+        self.assertEqual(r.json()["code"], "SESSION_EXPIRED")
+        self.assertEqual(r.json()["relogin"], "nmy")
+        # 会话槽已清，再次导入按「未登录」拒绝（引导重新登录）
+        self.assertEqual(s.get(self.base + "/api/platforms/nmy/me").status_code, 401)
+
+    def _current_slot(self, s):
+        from fxy_bridge.server import app
+        sid = s.cookies.get("fxy_sid")
+        return app.STORE.get(sid)["platforms"]["nmy"]
 
 
 if __name__ == "__main__":

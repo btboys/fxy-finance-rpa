@@ -3,7 +3,13 @@ async function req(path, options = {}) {
   const res = await fetch(path, { credentials: "same-origin", ...options });
   let body = null;
   try { body = await res.json(); } catch { /* 非 JSON */ }
-  if (!res.ok) throw new Error((body && body.error) || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error((body && body.error) || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.code = body && body.code;
+    err.relogin = body && body.relogin;  // 需重新登录的来源平台 id
+    throw err;
+  }
   return body;
 }
 

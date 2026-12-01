@@ -264,6 +264,19 @@ def _import(h) -> None:
     try:
         with sess["lock"]:
             ledger = adapter.fetch_ledger(str(data["acctId"]))
+    except SessionError as e:
+        # 来源平台会话失效（如柠檬云单会话被其他端顶掉）：清掉本地平台会话槽（含启动恢复的会话），
+        # 前端据此引导重新登录，避免回退到旧槽继续返回已失效的登录态
+        sess.setdefault("platforms", {}).pop(pid, None)
+        restored = STORE.get(STORE.restored_sid) if STORE.restored_sid else None
+        if restored:
+            restored.setdefault("platforms", {}).pop(pid, None)
+        h._json(HTTPStatus.UNAUTHORIZED, {
+            "error": str(e),
+            "code": e.code or "SESSION_EXPIRED",
+            "relogin": pid,
+        })
+        return
     except BridgeError as e:
         h._json(HTTPStatus.BAD_GATEWAY, {"error": f"{meta['name']}数据拉取失败：{e}"})
         return

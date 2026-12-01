@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
-  Alert, Button, Card, Form, Input, Select, Space, Steps, Table, Tag, Typography, message,
+  Alert, Button, Card, Form, Input, Modal, Select, Space, Steps, Table, Tag, Typography, message,
 } from "antd";
 import { api } from "./api.js";
 import { BRAND } from "./brand.js";
@@ -88,7 +88,7 @@ export default function ImportFlow({ platform, onBack }) {
   const startBatch = async () => {
     if (!selected.length) { message.warning("请先勾选要导入的账套"); return; }
     setRunning(true);
-    let done = 0, fail = 0;
+    let done = 0, fail = 0, aborted = null;
     const picked = accounts.filter((a) => selected.includes(a.acctId));
     for (let i = 0; i < picked.length; i++) {
       const a = picked[i];
@@ -109,10 +109,32 @@ export default function ImportFlow({ platform, onBack }) {
       } catch (e) {
         fail += 1;
         setStatus((s) => ({ ...s, [a.acctId]: { state: "fail", msg: e.message } }));
+        // 会话失效：后续账套必然同样失败，立即中止并引导重新登录
+        if (e.code === "SESSION_EXPIRED" || e.status === 401) {
+          aborted = e;
+          break;
+        }
       }
     }
-    setProgress({ cur: picked.length, total: picked.length, done, fail });
     setRunning(false);
+    if (aborted) {
+      setSess(null);
+      setProgress(null);
+      Modal.error({
+        title: `${platform.name}登录已失效`,
+        content: (
+          <div>
+            <p>{aborted.message}</p>
+            <p style={{ color: "#888", fontSize: 12 }}>
+              提示：{platform.name}为单会话策略，在网页端或其他设备登录会使客户端登录失效。
+              请在上方「登录{platform.name}」重新登录后继续，已完成 {done} 个账套不受影响。
+            </p>
+          </div>
+        ),
+      });
+      return;
+    }
+    setProgress({ cur: picked.length, total: picked.length, done, fail });
     message[fail ? "warning" : "success"](`批量导入完成：成功 ${done} · 失败 ${fail}`);
   };
 
