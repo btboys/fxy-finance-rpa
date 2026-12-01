@@ -233,6 +233,23 @@ class VersionTest(unittest.TestCase):
         with open(os.path.join(os.environ["FXY_UPDATE_DIR"], asset["name"]), "rb") as fh:
             self.assertEqual(fh.read(), PAYLOAD)
 
+    def test_manifest_html_url_becomes_release_url(self):
+        manifest = {
+            "version": "9.9.9", "tag": "v9.9.9",
+            "htmlUrl": "https://f3.fenxi365.com/download/",
+            "assets": {"macos": {"urls": [self.base + "/asset"], "sha256": SHA256}},
+        }
+        path = os.path.join(_TMP, "manifest-htmlurl.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(manifest, fh, ensure_ascii=False)
+        os.environ["FXY_UPDATE_MANIFEST"] = path
+        try:
+            info = version.info(force=True)
+        finally:
+            os.environ["FXY_UPDATE_MANIFEST"] = ""
+        self.assertEqual(info["releaseUrl"], "https://f3.fenxi365.com/download/")
+        self.assertEqual(info["latest"]["asset"]["urls"], [self.base + "/asset"])
+
     def test_gitee_fallback_when_github_down(self):
         os.environ["FXY_UPDATE_API"] = "http://127.0.0.1:1/api"
         os.environ["FXY_GITEE_REPO"] = "btboys/fxy-finance-rpa"

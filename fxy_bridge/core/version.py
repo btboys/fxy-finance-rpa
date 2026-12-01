@@ -442,6 +442,7 @@ def _merge(base: dict, cached: dict, source: str, stale: bool) -> dict:
     base.update({
         "provider": provider,
         "providerLabel": PROVIDER_LABELS.get(provider, provider),
+        "releaseUrl": release.get("htmlUrl") or base["releaseUrl"],
         "checkedAt": cached.get("checkedAt"),
         "source": source,
         "stale": stale,

@@ -61,6 +61,8 @@ def check_update_cli() -> int:
         "latest": (info.get("latest") or {}).get("version"),
         "hasUpdate": info.get("hasUpdate"),
         "canInstall": info.get("canInstall"),
+        "assetUrl": (((info.get("latest") or {}).get("asset") or {}).get("urls") or [None])[0],
+        "releaseUrl": info.get("releaseUrl"),
         "caBundle": version.ca_bundle(),
         "error": info.get("error"),
     }

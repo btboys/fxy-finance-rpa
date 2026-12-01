@@ -4,7 +4,7 @@
 #define AppExe "FxyBridge.exe"
 ; 版本号由 CI 用 /DAppVer=<ver> 覆盖（取自 fxy_bridge.__version__），源码直接打包时用下面的默认值
 #ifndef AppVer
-  #define AppVer "0.6.1"
+  #define AppVer "0.6.2"
 #endif
 
 [Setup]

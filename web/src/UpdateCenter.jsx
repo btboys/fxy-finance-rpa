@@ -158,6 +158,7 @@ export default function UpdateCenter() {
   const current = info ? info.current : "";
   const latest = info && info.latest;
   const hasNew = Boolean(info && info.hasUpdate);
+  const assetUrl = (latest && latest.asset && latest.asset.urls && latest.asset.urls[0]) || null;
   const downloadable = Boolean(hasNew && info.canInstall && latest && latest.asset);
   const stage = phase ? phase.stage : "idle";
   const percent = phase ? Number(phase.percent) || 0 : 0;
@@ -286,9 +287,11 @@ export default function UpdateCenter() {
               自动更新（发现新版本自动下载）
             </label>
             <span className="topbar__spacer" />
-            <a className="btn btn--ghost" href={info ? info.releaseUrl : "#"} target="_blank" rel="noreferrer">
-              下载页
-            </a>
+            {assetUrl ? (
+              <a className="btn btn--ghost" href={assetUrl} target="_blank" rel="noreferrer">
+                手动下载
+              </a>
+            ) : null}
             {primary}
           </div>
         </div>
