@@ -51,3 +51,23 @@ jobs:
           path: |
             dist/FxyBridge.exe
             dist/FxyBridge-Setup-*.exe
+
+  release:
+    needs: [macos, windows]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: show artifacts
+        run: find artifacts -type f -maxdepth 3 | sort
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/FxyBridge-macos/FxyBridge-macos.zip
+            artifacts/FxyBridge-windows/FxyBridge.exe
+            artifacts/FxyBridge-windows/FxyBridge-Setup-*.exe
