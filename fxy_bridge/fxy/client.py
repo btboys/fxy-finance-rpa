@@ -13,9 +13,21 @@ import requests
 
 from ..core.credentials import STORE as CRED_STORE
 from ..core.errors import BridgeError
+from ..core.http import session as http_session
 from ..core.model import ImportPayload
 
 DEFAULT_SESSION_FILE = os.path.expanduser("~/.fxy-bridge/fxy-session.json")
+
+
+def _new_session(base: str = ""):
+    """纷析云会话：浏览器 UA（南墙 WAF 会 403 掉 python-requests 默认 UA）+ 站点 Referer。"""
+    return http_session(referer=(base.rstrip("/") + "/") if base else None)
+
+
+def _blocked(resp) -> bool:
+    """网关/WAF 拦截页（HTML 403），不是业务错误。"""
+    ctype = (resp.headers.get("Content-Type") or "").lower() if resp is not None else ""
+    return resp is not None and resp.status_code == 403 and "text/html" in ctype
 
 
 class FxyClient:
@@ -24,6 +36,7 @@ class FxyClient:
         self.api = api
         self.token = token
         self.user = user
+        self.http = _new_session(base)
 
     # ---------- 会话持久化（只存 token，不存密码） ----------
 
@@ -81,10 +94,12 @@ class FxyClient:
         body = None
         api_base = base
         resp = None
+        last = None
         try:
+            s = _new_session(base)
             for prefix in ("", "/api"):
                 try:
-                    resp = requests.post(
+                    resp = s.post(
                         base + prefix + "/login",
                         data={"mobile": mobile, "password": password, "device": "pc"},
                         timeout=(10, 30),
@@ -93,10 +108,13 @@ class FxyClient:
                     api_base = base + prefix
                     break
                 except ValueError:
+                    last = resp
                     continue
         except requests.RequestException as e:
             raise BridgeError(f"连接纷析云失败：{e}")
         if body is None:
+            if _blocked(last):
+                raise BridgeError("纷析云网关拦截了登录请求（返回拦截页），请确认客户端为最新版本", "BLOCKED")
             raise BridgeError("服务器返回非 JSON，请检查服务器地址是否正确")
         if not body.get("success"):
             raise BridgeError(body.get("msg") or "账号或密码错误", "UNAUTHORIZED")
@@ -117,8 +135,7 @@ class FxyClient:
 
     def push(self, payload: ImportPayload) -> dict:
         """push 清洗后的标准数据，服务端建账导入（/sync/jdy/push）。"""
-        resp = requests.request(
-            "POST",
+        resp = self.http.post(
             self.api + "/sync/jdy/push",
             json=payload.to_push_body(),
             headers={"v5token": self.token},
@@ -127,6 +144,8 @@ class FxyClient:
         try:
             data = resp.json()
         except ValueError:
+            if _blocked(resp):
+                raise BridgeError("纷析云网关拦截了导入请求（返回拦截页），请确认客户端为最新版本", "BLOCKED")
             raise BridgeError(f"纷析云服务端返回非 JSON ({resp.status_code})，请检查服务器地址")
         if not data.get("success"):
             raise BridgeError(data.get("msg") or f"纷析云接口错误 ({resp.status_code})", str(data.get("code")))
@@ -141,7 +160,7 @@ class FxyClient:
         page = 1
         while True:
             try:
-                resp = requests.get(
+                resp = self.http.get(
                     self.api + "/account-sets",
                     params={"page": page, "size": page_size, "showStop": "true"},
                     headers={"v5token": self.token},

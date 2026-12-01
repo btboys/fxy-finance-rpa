@@ -24,6 +24,7 @@ from typing import Any
 
 import requests
 
+from ...core import http
 from ...core.errors import BridgeError, SessionError
 
 AUTH_URL = "https://auth.ningmengyun.com/v2/oauth/token"
@@ -34,10 +35,7 @@ H5_HOST = "https://j6.ningmengyun.com"
 CLIENT_ID = "123456"
 CLIENT_SECRET = "abcdef"
 
-USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
-)
+USER_AGENT = http.BROWSER_UA
 
 VOUCHER_PAGE_SIZE = 50
 
@@ -56,13 +54,13 @@ class NmyClient:
         self.auth_url = auth_url
         self.timeout = timeout
         self.verify_tls = verify_tls
-        self.s = requests.Session()
+        # 统一会话：浏览器 UA + 前端 Referer（见 core.http）
+        self.s = http.session(referer=H5_HOST + "/")
         self.s.headers.update(
             {
                 "User-Agent": USER_AGENT,
                 "Accept": "application/json, text/plain, */*",
                 "Origin": H5_HOST,
-                "Referer": H5_HOST + "/",
             }
         )
         self.access_token: str | None = None

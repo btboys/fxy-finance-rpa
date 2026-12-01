@@ -26,6 +26,7 @@ import requests
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
+from ...core import http
 from ...core.errors import BridgeError, NoCloudService, SessionError, TwoFactorRequired
 
 BASE_URL = "https://service.jdy.com"
@@ -42,10 +43,7 @@ PUBLIC_KEY_B64 = (
 # 服务端对随机 16 位 hex 也接受，但固定成浏览器同值更贴近真实设备指纹。
 ENTITY_ID = os.environ.get("JDY_ENTITY_ID", "d1fbd7882005aeef")
 
-USER_AGENT = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
-)
+USER_AGENT = http.BROWSER_UA
 
 
 VIP_HOST = "https://vip1-hz.jdy.com"
@@ -121,14 +119,14 @@ class JdyClient:
     ):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
-        self.s = requests.Session()
+        # 统一会话：浏览器 UA + 工作台 Referer（见 core.http）
+        self.s = http.session(referer=self.base_url + "/workbench/web/account.html")
         self.s.headers.update(
             {
                 "User-Agent": user_agent,
                 "Accept": "application/json, text/plain, */*",
                 "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
                 "Origin": self.base_url,
-                "Referer": self.base_url + "/workbench/web/account.html",
             }
         )
         self.verify_tls = verify_tls
