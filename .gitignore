@@ -6,3 +6,4 @@ dist/
 *.spec
 dist-*/
 web/node_modules/
+.idea
