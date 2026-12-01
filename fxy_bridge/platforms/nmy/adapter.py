@@ -176,7 +176,7 @@ class NmyAdapter(PlatformAdapter):
         if not subjects:
             raise BridgeError("柠檬云账套科目数据为空，无法导入")
         if not vouchers:
-            raise BridgeError("柠檬云账套凭证数据为空，无法导入")
+            raise BridgeError("该账套没有任何凭证，无需导入（可在纷析云直接新建空账套）", "EMPTY_VOUCHERS")
         detected = map_standard(ledger.get("account_standard"), ledger.get("sub_standard"))
         standard = detected if (opts.get("standardAuto") and detected) else (opts.get("accountStandard") or "SMALL_BUSINESS")
         return ImportPayload(

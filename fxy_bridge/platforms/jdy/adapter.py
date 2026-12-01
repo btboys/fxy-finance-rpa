@@ -182,7 +182,7 @@ class JdyAdapter(PlatformAdapter):
         if not accounts:
             raise BridgeError("精斗云账套科目数据为空，无法导入")
         if not voucher_rows:
-            raise BridgeError("精斗云账套凭证数据为空，无法导入")
+            raise BridgeError("该账套没有任何凭证，无需导入（可在纷析云直接新建空账套）", "EMPTY_VOUCHERS")
         class_name_by_id = {str(c.get("id")): str(c.get("name") or "") for c in ledger.get("aux_classes") or []}
         subjects = clean_subjects(accounts, class_name_by_id)
         vouchers = clean_vouchers(voucher_rows)
