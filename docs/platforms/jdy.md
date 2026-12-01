@@ -401,7 +401,8 @@ POST /fa/v1/card/list
 导入桥接（平台无关）：`POST /api/fxy/login` 授权纷析云账号后，`POST /api/import`
 `{"platform":"jdy","acctId","companyName","vatType","accountStandard","standardAuto"}`
 在客户端本地拉取+清洗，push 到纷析云 `/sync/jdy/push`。详见 [ARCHITECTURE.md](../ARCHITECTURE.md)。
-push 契约支持可选 `balances`（期初余额）；精斗云客户端取 finance/balance **启用前期初**随导入推送。
+push 契约支持可选 `balances`（期初余额）与 `enableDate`（启用日期）；精斗云客户端取 finance/balance **启用前期初**随导入推送，
+启用日期取账套 `PERIOD`，凭证查询范围为 **PERIOD → 当前月份+3**（覆盖未结账期间凭证）。
 实测语义确认：有 24/694 张凭证历史的账套该接口仍返回建账录入值（全零），行内 `yearPeriod`=启用期间；
 `period` 参数被忽略、`showCur` 为币别开关。启用前期初 + 全量凭证重建不重复计算。
 `expand=false` 时父级行（detail=0）余额为聚合值且嵌套 `child` 末级行——清洗递归展开只取末级，

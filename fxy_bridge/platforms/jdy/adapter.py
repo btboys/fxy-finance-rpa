@@ -155,12 +155,17 @@ class JdyAdapter(PlatformAdapter):
         return {"total": data.get("records", len(items)), "items": items}
 
     def fetch_ledger(self, acct_id: str) -> dict:
-        """拉取与清洗前置数据全部在客户端本地执行，服务端只接收清洗后数据。"""
+        """拉取与清洗前置数据全部在客户端本地执行，服务端只接收清洗后数据。
+
+        凭证查询范围：账套启用期间（PERIOD）→ 当前月份+3（覆盖未结账的未来期间凭证）。
+        """
         self.client.open_account(str(acct_id))
         info = self.client.account_info()
-        to_period = str(info.get("CURPERIOD") or "").strip()
-        if not to_period:
-            to_period = datetime.date.today().strftime("%Y%m")
+        today = datetime.date.today()
+        end_total = today.year * 12 + (today.month - 1) + 3
+        end_year, end_month0 = divmod(end_total, 12)
+        to_period = f"{end_year}{end_month0 + 1:02d}"
+        from_period = str(info.get("PERIOD") or "").strip() or "200001"
         init = getattr(self.client, "init_data", None)
         return {
             "info": info,
@@ -169,8 +174,9 @@ class JdyAdapter(PlatformAdapter):
             "accounts": _rows(self.client.fi("GET", "/bs/v1/account/list", params={"expand": "true"})),
             "aux_classes": _rows(self.client.fi("GET", "/gl/v1/itemClass")),
             "acct_classes": _rows(self.client.fi("GET", "/bs/v1/account-class")),
-            "vouchers": load_all_vouchers(self.client, to_period),
+            "vouchers": load_all_vouchers(self.client, to_period, from_period=from_period),
             "balances": self.client.finance_balances(),
+            "start_period": str(info.get("PERIOD") or "") or None,
         }
 
     def build_payload(self, ledger: dict, opts: dict) -> ImportPayload:
@@ -190,6 +196,8 @@ class JdyAdapter(PlatformAdapter):
             {**(ledger.get("info") or {}), **(ledger.get("init") or {})},
         )
         standard = detected if (opts.get("standardAuto") and detected) else (opts.get("accountStandard") or "SMALL_BUSINESS")
+        start_period = str(ledger.get("start_period") or "")
+        enable_date = f"{start_period[:4]}-{start_period[4:6]}-01" if len(start_period) == 6 else None
         return ImportPayload(
             company_name=opts["companyName"],
             subjects=subjects,
@@ -197,6 +205,7 @@ class JdyAdapter(PlatformAdapter):
             balances=clean_balances(ledger.get("balances") or []),
             vat_type=opts.get("vatType") or "SMALL_SCALE",
             account_standard=standard,
+            enable_date=enable_date,
         )
 
     # ---------- 工作台浏览能力 ----------

@@ -84,17 +84,27 @@ GET /api/AccountSubject/List?showDisabled=true
 ## 5. 凭证
 
 ```
-GET /api/Voucher/PagingList?periodStart=<pid>&periodEnd=<pid>&pageIndex=1&pageSize=50
+GET /api/Voucher/PagingList?startPid=<pid>&endPid=<pid>&pageIndex=1&pageSize=50
     &sortColumn=V_DATE&approvalStatus=0
 → data: {data: [凭证], count: 总数}
 
 凭证: {pid, vid, vgName: "记", vnum: 1, vdate: "2019/10/13 0:00:00", preparedBy, approvedBy,
        approveStatus, attachments, note, voucherLines: [分录]}
-分录: {asubId, asubCode, asubName: "560302 财务费用-手续费", description: "短信费",
-       debit: 2.0, credit: 0.0, fcCode, fcAmount, quantity, price}
+分录: {asubId, asubCode, asubName: "560302 财务费用-手续费", asubAAName(无辅助后缀),
+       description: "短信费", debit: 2.0, credit: 0.0, aacode(辅助档案aaeId), assistingAccounting,
+       fcCode, fcAmount, quantity, price}
 ```
 
+**期间参数实测**：正确参数为 `startPid/endPid`（期间 pid）；`periodStart/periodEnd` 等名称被忽略，
+**不传期间参数默认只返回当前期间**。期间列表（GetPeriodList）可能滞后于凭证（实测某账套列表止于
+2019-10 但凭证延伸至后续期间），故查询范围取**启用期间 → 当前月份+3**：
+`endPid = 首期间pid + 启用至当前+3的月数`（pid 按期间顺序递增），与列表末 pid 取大。
 `approvalStatus=0` 为全部（含未审核）。翻页至累计行数 ≥ count。
+
+**辅助核算**：分录 `aacode` 即辅助档案 `aaeId`（可多个，_ 分割），档案接口
+`/api/AssistingAccounting/Paging{Customer|Vendor|Employee|Department|Project|Stock|Custom}List`
+返回 `aaNum/aaName/aaeId`。服务端要求科目字段为 `code_auxCode name_auxName` 形态
+（辅助编码在编码侧），清洗按档案重建；辅助项顺序与科目 aatypeNames 类别顺序一致。
 
 ## 5.1 期初余额
 

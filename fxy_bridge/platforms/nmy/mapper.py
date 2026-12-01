@@ -94,11 +94,15 @@ def _date(text: str) -> str:
     return str(text or "").split(" ")[0].replace("/", "-")
 
 
-def clean_vouchers(rows: list[dict]) -> list[dict]:
+def clean_vouchers(rows: list[dict], aux_by_id: dict | None = None,
+                   subject_categories: dict | None = None) -> list[dict]:
     """柠檬云凭证行（含 voucherLines 分录）-> 每分录一行的导入凭证字段。
 
     键名用服务端 VoucherJdyImportVo 的 @Alias 中文口径（hutool 按别名反序列化，
     英文字段名会全部落空导致「导入凭证数据为空」）。
+
+    辅助核算：柠檬云分录 asubName 已带 `_编码名称` 后缀，aacode 为档案 aaeId；
+    服务端要求辅助编码在科目编码侧（code_auxCode name_auxName），按档案重建。
     """
     out = []
     for row in rows:
@@ -111,7 +115,7 @@ def clean_vouchers(rows: list[dict]) -> list[dict]:
                 "凭证字号": word,
                 "日期": date,
                 "摘要": line.get("description") or "",
-                "科目": line.get("asubName") or "",
+                "科目": _subject_title(line, aux_by_id, subject_categories),
                 "制单人": row.get("preparedBy") or "",
                 "审核人": row.get("approvedBy") or "",
             }
@@ -121,6 +125,30 @@ def clean_vouchers(rows: list[dict]) -> list[dict]:
                 vo["贷方金额"] = credit
             out.append(vo)
     return out
+
+
+def _subject_title(line: dict, aux_by_id: dict | None, subject_categories: dict | None) -> str:
+    """分录科目字段：辅助核算分录重建为服务端要求的 code_auxCode name_auxName 形态。"""
+    title = line.get("asubName") or ""
+    if aux_by_id is None or not line.get("assistingAccounting"):
+        return title
+    ids = [x for x in str(line.get("aacode") or "").split("_") if x and x != "0"]
+    items = [aux_by_id[i] for i in ids if i in aux_by_id]
+    base = line.get("asubAAName") or title
+    parts = base.split(" ", 1)
+    code, base_name = parts[0], (parts[1] if len(parts) > 1 else "")
+    if not items:
+        # 档案未命中：退回 asubName 后缀段（编码名称合一，服务端会新建档案项）
+        suffix = title[len(base):].lstrip("_")
+        segs = [s for s in suffix.split("_") if s]
+        if not segs:
+            return title
+        items = [{"code": s, "name": s, "category": ""} for s in segs]
+    cats = (subject_categories or {}).get(str(line.get("asubCode"))) or []
+    items = sorted(items, key=lambda it: cats.index(it["category"]) if it["category"] in cats else len(cats))
+    code = code + "_" + "_".join(it["code"] for it in items)
+    base_name = base_name + "_" + "_".join(it["name"] for it in items)
+    return f"{code} {base_name}"
 
 
 def load_all_vouchers(client, first_pid: int, last_pid: int, page_size: int = 50) -> list[dict]:

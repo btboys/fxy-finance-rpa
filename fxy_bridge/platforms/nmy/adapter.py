@@ -6,7 +6,9 @@ session 模式：OAuth2 密码模式登录 -> 账套列表 -> 切换账套本地
 
 from __future__ import annotations
 
+import datetime
 import os
+import re
 import time
 
 from ...core.errors import BridgeError
@@ -114,15 +116,41 @@ class NmyAdapter(PlatformAdapter):
         return {"total": len(items), "items": items}
 
     def fetch_ledger(self, acct_id: str) -> dict:
-        """切换账套后本地拉取科目/期间/全量凭证。"""
+        """切换账套后本地拉取科目/期间/全量凭证/期初。
+
+        凭证查询范围：启用期间 → 当前月份+3（期间列表可能滞后于凭证，按 pid 推算覆盖未结账期间）。
+        """
         self.client.switch_account(acct_id)
         info = self.client.account_info()
         periods = self.client.periods()
         if not periods:
             raise BridgeError("柠檬云账套期间为空，无法导入")
         subjects = self.client.subjects()
-        vouchers = load_all_vouchers(self.client, periods[0]["pid"], periods[-1]["pid"])
+        today = datetime.date.today()
+        end_total = today.year * 12 + (today.month - 1) + 3
+        end_year, end_month0 = divmod(end_total, 12)
+        first = periods[0]
+        months = (end_year * 12 + end_month0) - (first["year"] * 12 + first["sn"] - 1)
+        end_pid = max(first["pid"] + months, periods[-1]["pid"])
+        vouchers = load_all_vouchers(self.client, first["pid"], end_pid)
         balances = self.client.initial_balances()
+        # 辅助核算档案：科目 aatypeNames 涉及的类别全量拉取，aacode(aaeId) -> 编码/名称/类别
+        categories: dict[str, list] = {}
+        for s in subjects:
+            names = [n.strip() for n in re.split(r"[,，、;；/]", str(s.get("aatypeNames") or "")) if n.strip()]
+            if names:
+                categories[str(s.get("asubCode"))] = names
+        aux_by_id: dict[str, dict] = {}
+        for cat in dict.fromkeys(c for names in categories.values() for c in names):
+            try:
+                for item in self.client.aux_items(cat):
+                    aux_by_id[str(item.get("aaeId"))] = {
+                        "code": str(item.get("aaNum") or ""),
+                        "name": str(item.get("aaName") or ""),
+                        "category": cat,
+                    }
+            except Exception:  # noqa: BLE001 - 档案拉取失败降级为后缀段重建
+                pass
         standard = info.get("accountStandard") or info.get("accountingStandard")
         if standard is None:
             entry = next((a for a in self._account_list if str(a.get("asid")) == str(acct_id)), None)
@@ -133,13 +161,20 @@ class NmyAdapter(PlatformAdapter):
             "subjects": subjects,
             "vouchers": vouchers,
             "balances": balances,
+            "aux_by_id": aux_by_id,
+            "subject_categories": categories,
+            "start_date": str(info.get("asStartDate") or "")[:10] or None,
             "account_standard": standard,
             "sub_standard": info.get("subAccountingStandard"),
         }
 
     def build_payload(self, ledger: dict, opts: dict) -> ImportPayload:
         subjects = clean_subjects(ledger.get("subjects") or [])
-        vouchers = clean_vouchers(ledger.get("vouchers") or [])
+        vouchers = clean_vouchers(
+            ledger.get("vouchers") or [],
+            aux_by_id=ledger.get("aux_by_id"),
+            subject_categories=ledger.get("subject_categories"),
+        )
         if not subjects:
             raise BridgeError("柠檬云账套科目数据为空，无法导入")
         if not vouchers:
@@ -153,4 +188,5 @@ class NmyAdapter(PlatformAdapter):
             balances=clean_balances(ledger.get("balances") or []),
             vat_type=opts.get("vatType") or "SMALL_SCALE",
             account_standard=standard,
+            enable_date=ledger.get("start_date"),
         )

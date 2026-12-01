@@ -39,8 +39,9 @@ file 模式（导出文件解析，槽位已留、暂未实现）：
 ```
 
 `ImportPayload`（core/model.py）字段口径与 financial-v5 服务端 `/sync/jdy/push` 一致：
-`companyName / vatType / accountStandard / subjects / vouchers / balances（期初，可选）`。新平台不得改动该口径。
-凭证键名为服务端 `VoucherJdyImportVo` 的 @Alias 中文口径；科目/期初用英文字段名。
+`companyName / vatType / accountStandard / subjects / vouchers / balances（期初，可选）/ enableDate（来源账套启用日期，可选）`。
+新平台不得改动该口径。凭证键名为服务端 `VoucherJdyImportVo` 的 @Alias 中文口径；科目/期初用英文字段名。
+凭证查询范围统一为「来源账套启用期间 → 当前月份+3」，覆盖未结账期间凭证。
 
 ## 新平台接入指南
 

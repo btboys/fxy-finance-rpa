@@ -57,6 +57,19 @@ class NmyMapperTest(unittest.TestCase):
         self.assertEqual(out[1]["贷方金额"], 100.0)
         self.assertEqual(out[0]["制单人"], "柯清华")
 
+    def test_辅助核算分录重建(self):
+        row = {"vgName": "记", "vnum": 3, "vdate": "2018/7/31 0:00:00", "preparedBy": "u", "approvedBy": "",
+               "voucherLines": [{"asubCode": "122102", "assistingAccounting": 1, "aacode": "25",
+                                 "asubName": "122102 其他应收款-备用金_1陈林",
+                                 "asubAAName": "122102 其他应收款-备用金",
+                                 "description": "备用金", "debit": 100.0, "credit": 0.0}]}
+        aux = {"25": {"code": "1", "name": "陈林", "category": "职员"}}
+        out = clean_vouchers([row], aux_by_id=aux, subject_categories={"122102": ["职员"]})
+        self.assertEqual(out[0]["科目"], "122102_1 其他应收款-备用金_陈林")
+        # 无档案时退回后缀段
+        out2 = clean_vouchers([row], aux_by_id={}, subject_categories={})
+        self.assertEqual(out2[0]["科目"], "122102_1陈林 其他应收款-备用金_1陈林")
+
     def test_准则映射(self):
         self.assertEqual(map_standard(1), "SMALL_BUSINESS")
         self.assertEqual(map_standard(2), "BUSINESS")
@@ -109,7 +122,7 @@ class FakeNmyClient:
         return {"appAsid": self.appasid}
 
     def account_info(self):
-        return {"accountStandard": 1, "subAccountingStandard": 0, "asubLength": "4222"}
+        return {"accountStandard": 1, "subAccountingStandard": 0, "asubLength": "4222", "asStartDate": "2025-01-01"}
 
     def periods(self):
         return [{"pid": 1, "year": 2025, "sn": 1}, {"pid": 2, "year": 2025, "sn": 2}]
@@ -209,6 +222,7 @@ class NmyBridgeTest(unittest.TestCase):
         self.assertEqual(pushed["vouchers"][0]["借方金额"], 100.0)
         self.assertEqual(len(pushed["balances"]), 1)
         self.assertEqual(pushed["balances"][0]["beginBalance"], 1000.5)
+        self.assertEqual(pushed["enableDate"], "2025-01-01")
 
         # 未登录平台时导入拒绝
         s.post(self.base + "/api/platforms/nmy/logout")

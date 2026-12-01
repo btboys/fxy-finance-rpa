@@ -47,7 +47,7 @@ class FakeJdyClient:
         pass
 
     def account_info(self):
-        return {"CURPERIOD": 202501}
+        return {"CURPERIOD": 202501, "PERIOD": 202501}
 
     def fi(self, method, path, body=None, params=None):
         if path == "/bs/v1/account/list":
@@ -197,6 +197,7 @@ class FxyBridgeTest(unittest.TestCase):
         self.assertEqual(pushed["vouchers"][1]["贷方金额"], 100.0)
         self.assertEqual(len(pushed["balances"]), 1)
         self.assertEqual(pushed["balances"][0]["beginBalance"], 500.0)
+        self.assertEqual(pushed["enableDate"], "2025-01-01")
 
         # 5. 解除授权后导入拒绝
         s.post(base + "/api/fxy/logout")

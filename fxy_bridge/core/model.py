@@ -17,9 +17,10 @@ class ImportPayload:
     balances: list[dict] = field(default_factory=list)
     vat_type: str = "SMALL_SCALE"
     account_standard: str = "SMALL_BUSINESS"
+    enable_date: str | None = None  # 来源账套启用日期（ISO），服务端据此建账套启用期间
 
     def to_push_body(self) -> dict:
-        return {
+        body = {
             "companyName": self.company_name,
             "vatType": self.vat_type,
             "accountStandard": self.account_standard,
@@ -27,3 +28,6 @@ class ImportPayload:
             "vouchers": self.vouchers,
             "balances": self.balances,
         }
+        if self.enable_date:
+            body["enableDate"] = self.enable_date
+        return body

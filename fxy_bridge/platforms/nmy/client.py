@@ -210,14 +210,44 @@ class NmyClient:
         data = self.api("GET", "/api/InitialBalance/List", params={"type": 0, "searchInfo": ""}) or {}
         return data.get("items") or []
 
+    # 辅助核算类别名 -> 档案接口（aaNum/aaName/aaeId）
+    AUX_ENDPOINTS = {
+        "客户": "PagingCustomerList",
+        "供应商": "PagingVendorList",
+        "职员": "PagingEmployeeList",
+        "员工": "PagingEmployeeList",
+        "部门": "PagingDepartmentList",
+        "项目": "PagingProjectList",
+        "存货": "PagingStockList",
+    }
+
+    def aux_items(self, category: str) -> list:
+        """拉取某辅助核算类别全部档案（翻页）。未知类别尝试自定义档案接口。"""
+        endpoint = self.AUX_ENDPOINTS.get(category, "PagingCustomList")
+        out: list = []
+        page = 1
+        while True:
+            data = self.api("GET", f"/api/AssistingAccounting/{endpoint}",
+                            params={"pageIndex": page, "pageSize": 200}) or {}
+            rows = data.get("data") or []
+            out.extend(rows)
+            if len(rows) < 200:
+                break
+            page += 1
+        return out
+
     def vouchers(self, period_start: int, period_end: int, page: int = 1, page_size: int = VOUCHER_PAGE_SIZE) -> dict:
-        """凭证分页：periodStart/End 为期间 pid（GetPeriodList），返回 {data: [凭证], count}。"""
+        """凭证分页：startPid/endPid 为期间 pid（GetPeriodList），返回 {data: [凭证], count}。
+
+        实测：不传期间参数默认只返回当前期间；periodStart/periodEnd 等名称被忽略，
+        正确参数为 startPid/endPid（传首尾 pid 取全量历史）。
+        """
         return self.api(
             "GET",
             "/api/Voucher/PagingList",
             params={
-                "periodStart": period_start,
-                "periodEnd": period_end,
+                "startPid": period_start,
+                "endPid": period_end,
                 "pageIndex": page,
                 "pageSize": page_size,
                 "sortColumn": "V_DATE",
