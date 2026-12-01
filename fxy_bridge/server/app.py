@@ -55,7 +55,11 @@ def restore_session() -> None:
             continue
         if sess is None:
             sid, sess = STORE.create()
-        sess["platforms"][meta["id"]] = {"adapter": adapter, "account": None, "me": me}
+        sess["platforms"][meta["id"]] = {
+            "adapter": adapter,
+            "account": getattr(adapter, "_account", None),
+            "me": me,
+        }
     if sid:
         STORE.restored_sid = sid
 

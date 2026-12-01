@@ -22,4 +22,11 @@ class TwoFactorRequired(BridgeError):
 
 
 class SessionError(BridgeError):
-    """来源平台产品会话无效（未开通 / 未进入账套 / 会话过期）。"""
+    """来源平台产品会话无效（未进入账套 / 会话过期）。"""
+
+
+class NoCloudService(BridgeError):
+    """当前企业未开通目标产品服务（如精斗云未开通云会计）。
+
+    与 SessionError 区分：会话本身有效，换个企业即可恢复，不应提示用户重新登录。
+    """

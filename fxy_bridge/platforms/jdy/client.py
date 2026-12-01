@@ -26,7 +26,7 @@ import requests
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
-from ...core.errors import BridgeError, SessionError, TwoFactorRequired
+from ...core.errors import BridgeError, NoCloudService, SessionError, TwoFactorRequired
 
 BASE_URL = "https://service.jdy.com"
 LOGIN_PAGE = BASE_URL + "/workbench/web/account.html"
@@ -222,6 +222,45 @@ class JdyClient:
     def corp_current(self) -> dict:
         return self.api("GET", f"/workbench/api/service/corp/current?_t={_now_ms()}")
 
+    def corps(self) -> list[dict]:
+        """当前账号所属企业列表（含已隐藏/已注销，由调用方过滤）。
+
+        GET /workbench/api/service/corp/list
+        -> {corpList: [{corpId, corpName, tid, userId, userName, admin, hide, isCancelled, bind, ...}]}
+        注意：切换企业的标识是「成员 userId」而不是 corpId（同一企业可能有多个成员身份）。
+        """
+        data = self.api("GET", f"/workbench/api/service/corp/list?_t={_now_ms()}") or {}
+        return data.get("corpList") or []
+
+    def switch_corp(self, user_id: int | str) -> dict:
+        """切换到指定企业，成功后工作台会话的当前企业随之变化。
+
+        POST /workbench/api/service/corp/switchCorp {"userId": <企业成员 userId>}
+        产品会话（app-token / dbId 等）属于原企业，切换后必须重新走服务入口。
+        """
+        try:
+            payload = {"userId": int(user_id)}
+        except (TypeError, ValueError):
+            raise BridgeError("企业标识非法", "CORP_NOT_FOUND") from None
+        data = self.api("POST", "/workbench/api/service/corp/switchCorp", payload) or {}
+        self.reset_product_session()
+        info = (self.corp_current() or {}).get("corpInfo") or {}
+        if info.get("userId") is None or str(info.get("userId")) != str(payload["userId"]):
+            raise SessionError("切换企业后当前企业未生效", payload=info)
+        if self.login_result is not None:
+            self.login_result.raw_corp = {"corpInfo": info}
+            self.login_result.corp_id = info.get("corpId")
+            self.login_result.corp_name = info.get("corpName")
+        return data
+
+    def reset_product_session(self) -> None:
+        """丢弃云会计产品会话缓存（切换企业 / 重新进入服务前调用）。"""
+        for name in ("_fi_base", "_fi_token", "_fi_headers", "_opened_at", "_account_item"):
+            self.__dict__.pop(name, None)
+        self.account_id = None
+        self.init_data = {}
+        self._clear_vip_cookies()
+
     def services(self, owned: bool = True, page_size: int = 3, page: int = 1) -> dict:
         path = "/workbench/api/service/servicelist/getown" if owned else "/workbench/api/service/servicelist/getshare"
         return self.api("POST", path, {"pageSize": page_size, "currentPage": page})
@@ -291,10 +330,10 @@ class JdyClient:
             POST /acct/employee.do?m=findCurrentEmp -> set-cookie dbId / siId
             POST /acct/bu.do?m=list -> 账套
         """
-        self._clear_vip_cookies()
+        self.reset_product_session()
         item = self.cloud_service()
         if not item:
-            raise SessionError("当前企业未开通云会计/进销存服务")
+            raise NoCloudService("当前企业未开通云会计/进销存服务", "NO_CLOUD_SERVICE")
         service_id = item.get("serviceId") or item.get("accountId")
         if not service_id:
             raise SessionError("服务项缺少 serviceId", payload=item)

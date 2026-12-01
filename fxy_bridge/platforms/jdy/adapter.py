@@ -10,7 +10,7 @@ import os
 from typing import Any
 
 from ...core.credentials import STORE as CRED_STORE
-from ...core.errors import BridgeError, SessionError
+from ...core.errors import BridgeError, NoCloudService, SessionError
 from ...core.model import ImportPayload
 from ...core.standard import detect_standard
 from ..base import LoginField, PlatformAdapter, PlatformMeta
@@ -54,9 +54,30 @@ def _corp_payload(client: JdyClient) -> dict:
     return {
         "corpId": info.get("corpId"),
         "corpName": info.get("corpName"),
+        "userId": info.get("userId"),
         "userName": info.get("userName"),
         "corpCertState": info.get("corpCertState"),
         "loginAccount": corp.get("loginAccount"),
+    }
+
+
+def _corp_rank(row: dict) -> tuple:
+    """同一企业多个成员身份时的优选顺序：当前身份 > 管理员 > 其他。"""
+    return (0 if row.get("current") else 1, 0 if row.get("admin") else 1)
+
+
+def _corp_row(row: dict, current_user_id) -> dict:
+    """企业列表项 -> 前端可选企业（去掉加密载荷等冗余字段）。"""
+    return {
+        "corpId": row.get("corpId"),
+        "corpName": row.get("corpName") or row.get("userName"),
+        "userId": row.get("userId"),
+        "tid": row.get("tid"),
+        "userName": row.get("userName"),
+        "admin": bool(row.get("admin")),
+        "certState": row.get("corpCertState"),
+        "loginTime": row.get("loginTime"),
+        "current": str(row.get("userId")) == str(current_user_id),
     }
 
 
@@ -80,6 +101,7 @@ class JdyAdapter(PlatformAdapter):
         name="金蝶精斗云",
         color="#3D7EFF",
         sub="账号授权 · 批量直连导入",
+        supports=("corp",),
         login_fields=(
             LoginField("account", "精斗云账号"),
             LoginField("password", "密码", "password"),
@@ -152,6 +174,34 @@ class JdyAdapter(PlatformAdapter):
     def me(self) -> dict:
         return {"corp": _corp_payload(self.client), "services": self._services}
 
+    # ---------- 企业切换 ----------
+
+    def corps(self) -> dict:
+        """当前账号可切换的企业列表（按企业去重，标注当前企业）。"""
+        current = _corp_payload(self.client)
+        grouped: dict = {}
+        for row in self.client.corps():
+            if row.get("isCancelled"):
+                continue
+            item = _corp_row(row, current.get("userId"))
+            key = item["corpId"] or f"user:{item['userId']}"
+            kept = grouped.get(key)
+            if kept is None or _corp_rank(item) < _corp_rank(kept):
+                grouped[key] = item
+        items = sorted(grouped.values(), key=lambda c: (not c["current"], c["corpName"] or ""))
+        return {"current": current.get("userId"), "corpId": current.get("corpId"), "items": items}
+
+    def switch_corp(self, user_id: Any) -> dict:
+        """切换到指定企业（userId 为企业成员标识），返回新企业信息与服务列表。"""
+        if user_id in (None, ""):
+            raise BridgeError("缺少企业标识", "CORP_NOT_FOUND")
+        target = next((c for c in self.corps().get("items") or [] if str(c["userId"]) == str(user_id)), None)
+        if not target:
+            raise BridgeError("该企业不在账号可切换列表中", "CORP_NOT_FOUND")
+        self.client.switch_corp(target["userId"])
+        self._services = _services_payload(self.client)
+        return {"corp": _corp_payload(self.client), "services": self._services}
+
     # ---------- 账套与导入 ----------
 
     def _accounts_data(self) -> dict:
@@ -161,7 +211,16 @@ class JdyAdapter(PlatformAdapter):
             return self.client.enter_cloud_accounting()
 
     def list_accounts(self) -> dict:
-        data = self._accounts_data()
+        try:
+            data = self._accounts_data()
+        except NoCloudService as e:
+            # 会话有效但当前企业没有记账服务：交由前端引导切换企业，而不是让用户重新登录
+            return {
+                "total": 0,
+                "items": [],
+                "reason": e.code or "NO_CLOUD_SERVICE",
+                "message": "当前企业未开通云会计服务，请在「当前企业」处切换到已开通的企业后重新加载",
+            }
         items = []
         for row in data.get("items") or []:
             items.append(

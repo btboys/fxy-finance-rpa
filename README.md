@@ -20,7 +20,7 @@ fxy_bridge/
 ├── server/          # 本地 HTTP 服务：app.py / routes.py / static/（前端产物）
 ├── cli.py           # fxy 命令行（--platform 选择来源平台，默认 jdy）
 └── desktop.py       # 桌面壳（pywebview，缺失时降级系统浏览器）
-web/                 # React + Ant Design 前端（平台卡片 / 通用导入流程）
+web/                 # React 前端（单页工作台：授权 → 登录并加载账套 → 比对导入）
 tests/               # 全链路自检（假纷析云服务端 + 替身适配器）
 packaging/           # macOS / Windows 打包脚本与 Inno Setup
 ```
@@ -70,8 +70,10 @@ print(c.corp_current()["corpInfo"]["corpName"])
 python3 -m fxy_bridge web --port 8765     # 打开 http://127.0.0.1:8765
 ```
 
-- 首页平台卡片由 `GET /api/platforms`（注册表）驱动；精斗云/柠檬云卡片进入批量导入流程：
-  授权纷析云账号 → 登录来源平台 → 勾选账套批量导入（准则自动匹配账套实际准则，可手动改）。
+- 单页工作台由 `GET /api/platforms`（注册表）驱动，来源平台在登录卡内切换：
+  授权纷析云账号 → 登录来源平台并自动加载账套 → 比对（已导入打 tag）→ 勾选批量导入（准则自动匹配，可手动改）。
+- 精斗云多企业账号：登录后「当前企业」下拉可切换企业，切换后自动重新加载该企业账套；
+  当前企业未开通云会计时降级为空列表 + 提示，而不是要求重新登录。
 - 凭据与 cookie 不下发浏览器（`HttpOnly` sid），拉取与清洗全部在客户端本地执行。
 - 免登录：桌面端登录成功后 cookie 落盘，下次启动 `restore_session()` 直接恢复。
 

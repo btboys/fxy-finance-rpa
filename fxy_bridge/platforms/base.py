@@ -33,6 +33,7 @@ class PlatformMeta:
     name: str
     color: str = "#90A4AE"
     sub: str = ""
+    supports: tuple[str, ...] = ()   # 能力标签：corp=支持多企业切换
     login_fields: tuple[LoginField, ...] = ()
 
     def to_dict(self) -> dict:
@@ -41,6 +42,7 @@ class PlatformMeta:
             "name": self.name,
             "color": self.color,
             "sub": self.sub,
+            "supports": list(self.supports),
             "loginFields": [f.to_dict() for f in self.login_fields],
         }
 
@@ -65,8 +67,23 @@ class PlatformAdapter(ABC):
     def logout(self) -> None:
         """登出上游会话（可选；本地会话清理由服务层负责）。"""
 
+    def corps(self) -> dict:
+        """多企业列表 {"current": <成员标识>, "items": [{corpId, corpName, userId, current, ...}]}。
+
+        仅 meta.supports 含 "corp" 的平台需要实现。
+        """
+        raise NotImplementedError
+
+    def switch_corp(self, user_id: Any) -> dict:
+        """切换到指定企业，返回 {"corp": ..., "services": ...}。"""
+        raise NotImplementedError
+
     def list_accounts(self) -> dict:
-        """账套列表 {"total": N, "items": [{acctId, name, number, period, standard, ...}]}。"""
+        """账套列表 {"total": N, "items": [{acctId, name, number, period, standard, ...}]}。
+
+        当前企业没有记账服务时返回 items 为空并带 reason（如 NO_CLOUD_SERVICE），
+        由前端引导切换企业，而不是抛会话错误。
+        """
         raise NotImplementedError
 
     def fetch_ledger(self, acct_id: str) -> dict:

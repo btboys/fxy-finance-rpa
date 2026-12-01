@@ -142,6 +142,22 @@ GET  /workbench/api/service/service-code?corpId=<id>&_t=<ms>
 
 > 服务项没有 URL 字段，进入产品只能走 `service/enter`（见 §2）。
 
+### 1.8 切换企业（多企业账号）
+
+账号可能绑定多个企业，登录默认落在「上次进入的企业」；该企业若没开通云会计，需先切换。
+
+```http
+POST /workbench/api/service/corp/switchCorp
+{"userId": 5246953}            // 注意：是企业成员 userId，不是 corpId
+→ {"corpId":2397990,"corpName":"…","tid":…,"userId":5246953,…}
+```
+
+- `corp/list` 的每一项是「企业 × 成员身份」，同一 `corpId` 可有多条（不同 `userId`/`admin`/`hide`），
+  切换用 `userId`；同企业多条时按「当前身份 > 管理员」去重只展示一个。
+- 切换后 `corp/current` 立即反映新企业，`servicelist/getown`、`service/enter` 都按新企业返回。
+- **产品会话（`app-token` / `dbId` / `siId`）属于原企业，切换后必须丢弃并重新走 §2 入口**，否则账套列表仍是旧企业的。
+- 当前企业未开通云会计时 `cloud_service()` 找不到服务项：这不是会话失效，应提示切换企业而不是要求重新登录。
+
 ---
 
 ## 2. 进入云会计（vip1-hz）
@@ -392,7 +408,9 @@ POST /fa/v1/card/list
 |---|---|---|---|
 | POST | `/api/platforms/jdy/login` | `{"account","password"}` | `{corp, services}`，下发 `fxy_sid` |
 | GET | `/api/platforms/jdy/me` | — | `{corp, services}`；无会话但 cookie 文件有效时自动恢复并下发 sid |
-| GET | `/api/platforms/jdy/accounts` | — | `{accounts:{total, items:[{acctId,number,name,year,period,currentPeriod,modifyName,modifyTime,standard}]}}`；产品会话缺失时抛 409 并附 `raw` 服务项 |
+| GET | `/api/platforms/jdy/accounts` | — | `{accounts:{total, items:[{acctId,number,name,year,period,currentPeriod,modifyName,modifyTime,standard}]}}`；产品会话缺失时抛 409 并附 `raw` 服务项；当前企业未开通云会计时返回 `items:[]` + `reason:"NO_CLOUD_SERVICE"` |
+| GET | `/api/platforms/jdy/corps` | — | `{current,corpId,items:[{corpId,corpName,userId,tid,admin,certState,loginTime,current}]}`（按企业去重） |
+| POST | `/api/platforms/jdy/corp` | `{"userId"}` | 切换企业，返回 `{corp,services}`；非法企业 400 `CORP_NOT_FOUND` |
 | POST | `/api/platforms/jdy/logout` | — | 清除精斗云会话槽 |
 
 导入桥接（平台无关）：`POST /api/fxy/login` 授权纷析云账号后，`POST /api/import`

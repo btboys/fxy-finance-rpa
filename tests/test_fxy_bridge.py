@@ -26,16 +26,34 @@ JDY_VOUCHER_ROW = {"voucherNo": "记-1", "date": "2025-01-31", "explanation": "�
                                {"accountName": "6001 主营业务收入", "dc": 2, "amount": "100.00"}]}
 
 
+CORPS = [
+    {"corpId": 1, "corpName": "测试企业", "userId": 11, "tid": 111, "admin": True},
+    {"corpId": 2, "corpName": "无服务企业", "userId": 22, "tid": 222, "admin": False},
+]
+
+
 class FakeJdyClient:
     """替身精斗云客户端：架构要求拉取在客户端本地执行，测试以替身验证清洗+push 链路。"""
 
     init_data = True  # 真实 /sys/v1/init 可能返回 bool，适配器须强转 dict
 
+    def __init__(self):
+        self.current_user_id = 11
+
     def login(self, account, password):
         return None
 
     def corp_current(self):
-        return {"corpInfo": {"corpName": "测试企业", "userName": "u", "corpId": 1}}
+        row = next((c for c in CORPS if c["userId"] == self.current_user_id), CORPS[0])
+        return {"corpInfo": {"corpName": row["corpName"], "userName": "u",
+                             "corpId": row["corpId"], "userId": row["userId"]}}
+
+    def corps(self):
+        return [dict(c) for c in CORPS]
+
+    def switch_corp(self, user_id):
+        self.current_user_id = int(user_id)
+        return next(c for c in CORPS if c["userId"] == self.current_user_id)
 
     def services(self, page_size=3, **kw):
         return {"count": 1, "itemList": [{"serviceName": "云会计"}]}
@@ -203,6 +221,30 @@ class FxyBridgeTest(unittest.TestCase):
         r = s.post(base + "/api/import", json={
             "platform": "jdy", "acctId": "9001", "companyName": "账套A"})
         self.assertEqual(r.status_code, 401)
+
+    def test_企业切换与无服务降级(self):
+        s = requests.Session()
+        base = self.app_base
+        s.post(base + "/api/platforms/jdy/login", json={"account": "jdy-user", "password": "jdy-pwd"})
+
+        # 企业列表：标注当前企业
+        r = s.get(base + "/api/platforms/jdy/corps")
+        self.assertEqual(r.status_code, 200, r.text)
+        data = r.json()
+        self.assertEqual(len(data["items"]), 2)
+        self.assertEqual(data["current"], 11)
+        self.assertTrue(next(c for c in data["items"] if c["userId"] == 11)["current"])
+
+        # 非法 / 缺失企业标识
+        self.assertEqual(s.post(base + "/api/platforms/jdy/corp", json={}).status_code, 400)
+        self.assertEqual(s.post(base + "/api/platforms/jdy/corp", json={"userId": 999}).status_code, 400)
+
+        # 切换企业后 me / 列表均反映新企业
+        r = s.post(base + "/api/platforms/jdy/corp", json={"userId": 22})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["corp"]["corpName"], "无服务企业")
+        self.assertEqual(s.get(base + "/api/platforms/jdy/me").json()["corp"]["corpName"], "无服务企业")
+        self.assertEqual(s.get(base + "/api/platforms/jdy/corps").json()["current"], 22)
 
     def test_nginx_api前缀自动探测(self):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeFxyProxied)

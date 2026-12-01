@@ -121,8 +121,16 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(null);
 
+  // 多企业（精斗云等）：当前企业切换
+  const supportsCorp = (platform.supports || []).includes("corp");
+  const [corps, setCorps] = useState([]);
+  const [corpPick, setCorpPick] = useState(null);   // 切换中的目标企业（回显用）
+  const [acctNotice, setAcctNotice] = useState(null); // 当前企业无记账服务等提示
+
   const autoLoaded = useRef(false);
   const setLoad = (k, v) => setLoading((s) => ({ ...s, [k]: v }));
+  const curCorp = corps.find((c) => c.current);
+  const curCorpUserId = (curCorp || {}).userId;
 
   /* 首次进入：恢复已有授权/登录态，并自动加载账套 */
   useEffect(() => {
@@ -140,7 +148,12 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
       setLoad("acct", true);
       try {
         const d = await api.accounts(platform.id);
-        const list = (d.accounts && d.accounts.items) || [];
+        const pack = d.accounts || {};
+        const list = pack.items || [];
+        setAcctNotice(pack.reason ? pack.message || "当前企业未开通记账服务" : null);
+        if (pack.reason) {
+          message.warning({ content: pack.message || "当前企业未开通记账服务", key: "no-cloud-service", duration: 6 });
+        }
         setAccounts(list);
         setNames(Object.fromEntries(list.map((a) => [a.acctId, a.name || ""])));
         setRowStd(Object.fromEntries(list.map((a) => [a.acctId, a.standard || std])));
@@ -159,6 +172,49 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
     [platform.id, sess, std]
   );
 
+  /* 企业列表：登录/恢复后加载，供「当前企业」下拉切换 */
+  const loadCorps = useCallback(async () => {
+    if (!supportsCorp) return;
+    try {
+      const d = await api.corps(platform.id);
+      setCorps(d.items || []);
+    } catch (e) {
+      setCorps([]);
+    }
+  }, [platform.id, supportsCorp]);
+
+  useEffect(() => {
+    if (!sess) {
+      setCorps([]);
+      return;
+    }
+    loadCorps();
+  }, [sess, loadCorps]);
+
+  const changeCorp = async (userId) => {
+    if (!userId || String(userId) === String(curCorpUserId)) return;
+    setCorpPick(userId);
+    setLoad("corp", true);
+    try {
+      const d = await api.switchCorp(platform.id, userId);
+      const name = (d.corp && d.corp.corpName) || "新企业";
+      setSess((s) => ({ ...(s || {}), corpName: name }));
+      setAccounts([]);
+      setSelected([]);
+      setStatus({});
+      setProgress(null);
+      setKeyword("");
+      setAcctNotice(null);
+      message.success(`已切换到「${name}」`);
+      await loadAccounts(true);
+    } catch (e) {
+      message.error(e.message);
+    } finally {
+      setLoad("corp", false);
+      setCorpPick(null);
+    }
+  };
+
   /* 免登录恢复后自动加载（仅一次，且需平台会话已存在） */
   useEffect(() => {
     if (!sess || autoLoaded.current) return;
@@ -169,6 +225,9 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
   /* 平台切换：清空账套与登录态 */
   useEffect(() => {
     setAccounts([]);
+    setCorps([]);
+    setAcctNotice(null);
+    setCorpPick(null);
     setSelected([]);
     setStatus({});
     setProgress(null);
@@ -185,7 +244,12 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
         // 取真实企业名，避免展示占位文案
         api
           .platformMe(platform.id)
-          .then((r) => setSess({ corpName: (r.corp && r.corp.corpName) || `${platform.name}已登录` }))
+          .then((r) =>
+            setSess({
+              corpName: (r.corp && r.corp.corpName) || `${platform.name}已登录`,
+              account: r.account || (r.corp && r.corp.loginAccount) || "",
+            })
+          )
           .catch(() => setSess({ corpName: `${platform.name}已登录` }));
       })
       .catch(() => setSess(null));
@@ -226,7 +290,10 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
         password: platForm.password,
         remember: platForm.remember,
       });
-      setSess({ corpName: (d.corp && d.corp.corpName) || `${platform.name}已登录` });
+      setSess({
+        corpName: (d.corp && d.corp.corpName) || `${platform.name}已登录`,
+        account: platForm.account.trim() || (d.corp && d.corp.loginAccount) || "",
+      });
       setPlatForm((s) => ({ ...s, password: "" }));
       message.success(`${platform.name}登录成功`);
     } catch (e) {
@@ -503,14 +570,43 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
               <>
                 <div className="panel__meta">
                   <Tag tone="green"><IconCheck /> 已登录</Tag>
-                  <span>当前企业 <b>{sess.corpName}</b></span>
+                  {supportsCorp ? (
+                    <label className="corp-pick">
+                      <span>当前企业</span>
+                      <select
+                        className="select select--inline"
+                        value={corpPick ?? curCorpUserId ?? ""}
+                        onChange={(e) => changeCorp(e.target.value)}
+                        disabled={loading.corp || running || !corps.length}
+                        aria-label="切换当前企业"
+                        title={`${sess.corpName}${curCorp ? ` · ${curCorp.corpId}` : ""}`}
+                      >
+                        {corps.length ? (
+                          corps.map((c) => (
+                            <option key={c.userId} value={c.userId}>
+                              {c.corpName} · {c.corpId}
+                            </option>
+                          ))
+                        ) : (
+                          <option value="">{sess.corpName}</option>
+                        )}
+                      </select>
+                      {loading.corp ? (
+                        <span className="corp-pick__hint">切换中…</span>
+                      ) : corps.length > 1 ? (
+                        <span className="corp-pick__hint">共 {corps.length} 家</span>
+                      ) : null}
+                    </label>
+                  ) : (
+                    <span>当前企业 <b>{sess.corpName}</b></span>
+                  )}
                   <span className="topbar__spacer" />
                   <button type="button" className="btn btn--link" onClick={switchAccount}>切换账号</button>
                 </div>
                 <div className="panel__fields">
                   <div className="field">
                     <span className="field__label">账号</span>
-                    <input className="input" value={platForm.account || sess.corpName || ""} readOnly />
+                    <input className="input" value={platForm.account || sess.account || ""} readOnly />
                   </div>
                   <div className="field">
                     <span className="field__label">密码</span>
@@ -653,15 +749,24 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
             {filtered.length === 0 ? (
               <div className="table__empty-wrap">
                 <div className="table__empty-title">
-                  {accounts.length === 0 ? "尚未加载账套" : "没有匹配的账套"}
+                  {acctNotice ? "当前企业未开通云会计" : accounts.length === 0 ? "尚未加载账套" : "没有匹配的账套"}
                 </div>
                 <div style={{ fontSize: 12.5, color: "var(--sub)" }}>
-                  {accounts.length === 0
-                    ? sess
-                      ? "正在加载，或点击「重新加载账套」"
-                      : "完成上方两步授权与登录后自动加载"
-                    : "试试更换检索关键词，或关闭「仅看未导入」"}
+                  {acctNotice
+                    ? "该企业未开通云会计服务，读不到账套列表"
+                    : accounts.length === 0
+                      ? sess
+                        ? "正在加载，或点击「重新加载账套」"
+                        : "完成上方两步授权与登录后自动加载"
+                      : "试试更换检索关键词，或关闭「仅看未导入」"}
                 </div>
+                {acctNotice ? (
+                  <div style={{ fontSize: 12.5, color: "var(--sub)" }}>
+                    {corps.length > 1
+                      ? "在「当前企业」下拉切换到已开通云会计的企业，切换后自动加载账套"
+                      : "该账号下仅有这一个企业，请联系企业管理员开通云会计"}
+                  </div>
+                ) : null}
                 {accounts.length > 0 ? (
                   <button
                     type="button"

@@ -26,6 +26,8 @@ export const api = {
   platformLogin: (id, d) => post(`/api/platforms/${id}/login`, d),
   platformLogout: (id) => post(`/api/platforms/${id}/logout`, {}),
   accounts: (id) => req(`/api/platforms/${id}/accounts`),
+  corps: (id) => req(`/api/platforms/${id}/corps`),
+  switchCorp: (id, userId) => post(`/api/platforms/${id}/corp`, { userId }),
   // 纷析云授权（目标系统）
   fxyMe: () => req("/api/fxy/me"),
   fxyLogin: (d) => post("/api/fxy/login", d),

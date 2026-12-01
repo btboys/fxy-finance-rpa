@@ -42,8 +42,10 @@ Infrastructure   fxy_bridge/platforms/jdy/*（精斗云 HTTP 客户端/清洗）
 ## 新平台接入指南
 
 1. 新建 `fxy_bridge/platforms/<id>/`，实现 `PlatformAdapter`：
-   - `meta = PlatformMeta(id, name, color, sub, login_fields)`
+   - `meta = PlatformMeta(id, name, color, sub, supports, login_fields)`
    - 实现 `login / me / list_accounts / fetch_ledger / build_payload`（可选 `restore` 免登录）
+   - 能力扩展：`supports=("corp",)` 的适配器实现 `corps() / switch_corp(userId)`（多企业切换，
+     如精斗云账号下多个企业，默认企业未开通记账服务时需切换）；路由 `GET .../corps`、`POST .../corp`
 2. 在 `platforms/registry.py` 末尾 `register(<Adapter>)`。
 3. 完成——无需改动路由/编排/前端：
    - `GET /api/platforms` 自动出现平台卡片；

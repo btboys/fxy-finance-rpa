@@ -4,6 +4,8 @@
     GET  /api/platforms                     平台卡片（注册表驱动）
     GET  /api/platforms/{id}/me             当前登录信息（含免登录恢复回退）
     GET  /api/platforms/{id}/accounts       账套列表（含准则自动识别）
+    GET  /api/platforms/{id}/corps          多企业列表（能力 corp）
+    POST /api/platforms/{id}/corp           切换当前企业（body: userId）
     GET  /api/platforms/{id}/basedata|vouchers|assets   工作台浏览（按适配器能力）
     POST /api/platforms/{id}/login|logout   来源平台登录/登出
     GET  /api/fxy/me                        纷析云授权态
@@ -100,7 +102,13 @@ def handle_get(h, path: str) -> bool:
     adapter = slot["adapter"]
     try:
         if action == "me":
-            h._json(HTTPStatus.OK, adapter.me(), cookie=cookie)
+            data = adapter.me()
+            data["account"] = slot.get("account") or (data.get("corp") or {}).get("loginAccount")
+            h._json(HTTPStatus.OK, data, cookie=cookie)
+        elif action == "corps":
+            with sess["lock"]:
+                data = adapter.corps()
+            h._json(HTTPStatus.OK, data, cookie=cookie)
         elif action == "accounts":
             with sess["lock"]:
                 data = adapter.list_accounts()
@@ -200,6 +208,9 @@ def handle_post(h, path: str) -> bool:
     if action == "login":
         _platform_login(h, pid, meta)
         return True
+    if action == "corp":
+        _platform_switch_corp(h, pid, meta)
+        return True
     if action == "logout":
         _, sess = h._session()
         if sess:
@@ -240,6 +251,40 @@ def _platform_login(h, pid: str, meta: dict) -> None:
         "account": data.get("account"),
         "me": result,
     }
+    h._json(HTTPStatus.OK, result, cookie=cookie)
+
+
+def _platform_switch_corp(h, pid: str, meta: dict) -> None:
+    """切换来源平台当前企业（多企业账号），返回新企业信息与名下服务。"""
+    if "corp" not in meta.get("supports", ()):
+        h._json(HTTPStatus.NOT_FOUND, {"error": f"平台 {meta['name']} 不支持企业切换"})
+        return
+    sess, slot, cookie = _slot(h, pid)
+    if not slot:
+        h._json(HTTPStatus.UNAUTHORIZED, {"error": "未登录"})
+        return
+    data = h._body()
+    if data.get("userId") in (None, ""):
+        h._json(HTTPStatus.BAD_REQUEST, {"error": "缺少企业标识"})
+        return
+    adapter = slot["adapter"]
+    try:
+        with sess["lock"]:
+            result = adapter.switch_corp(data["userId"])
+    except NotImplementedError:
+        h._json(HTTPStatus.NOT_FOUND, {"error": f"平台 {meta['name']} 不支持该功能"})
+        return
+    except SessionError as e:
+        _session_error(h, e)
+        return
+    except BridgeError as e:
+        status = HTTPStatus.BAD_REQUEST if e.code == "CORP_NOT_FOUND" else HTTPStatus.BAD_GATEWAY
+        h._json(status, {"error": str(e), "code": e.code})
+        return
+    except Exception as e:  # noqa: BLE001 - 网络异常统一 502
+        h._json(HTTPStatus.BAD_GATEWAY, {"error": f"{meta['name']}切换企业失败：{type(e).__name__}: {e}"})
+        return
+    slot["me"] = result
     h._json(HTTPStatus.OK, result, cookie=cookie)
 
 
