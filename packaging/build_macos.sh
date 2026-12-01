@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 python3 -m pip install -q -r requirements.txt pywebview pyinstaller
 python3 -m PyInstaller --noconfirm --clean --windowed \
   --name FxyBridge \
+  --icon packaging/icon/icon.icns \
   --osx-bundle-identifier cn.fxy.bridge \
   --hidden-import webview.platforms.cocoa \
   --add-data "fxy_bridge/server/static:fxy_bridge/server/static" \

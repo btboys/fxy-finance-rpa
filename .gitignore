@@ -11,3 +11,6 @@ web/node_modules/
 docs/LOCAL-TESTING.md
 # 本地临时脚本 / 抓包产物
 .tmp/
+
+# 设计稿与过程稿（截图 / 方向稿 / 打磨记录），只留本地
+design-demos/
