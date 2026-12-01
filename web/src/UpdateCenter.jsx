@@ -248,6 +248,8 @@ export default function UpdateCenter() {
                 dangerouslySetInnerHTML={{ __html: renderNotes(latest.notes) || "<p>本次更新未附带说明。</p>" }}
               />
             </>
+          ) : info && info.error ? (
+            <p className="ver__empty">无法连接更新源，请检查网络后重试。</p>
           ) : (
             <p className="ver__empty">
               {info && info.checkEnabled ? "已是最新版本。" : "未开启在线更新检查。"}

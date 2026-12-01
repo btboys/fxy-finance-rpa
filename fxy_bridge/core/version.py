@@ -25,14 +25,17 @@ FXY_UPDATE_PROXY 资产下载加速前缀（如 https://ghfast.top），作为�
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import platform
 import re
+import ssl
 import sys
 import tempfile
 import time
 import urllib.error
+import zlib
 import urllib.request
 
 from .. import __version__
@@ -64,6 +67,56 @@ PROVIDER_LABELS = {"manifest": "镜像", "github": "GitHub", "gitee": "Gitee"}
 
 class UpdateError(Exception):
     """检查更新失败（网络不可达 / 接口限流 / 无发行版本）。"""
+
+
+# ---------- TLS ----------
+
+def ca_bundle() -> str | None:
+    """根证书文件路径。
+
+    PyInstaller 打包后 Python 的 OpenSSL 默认证书目录不在包内，直接 urlopen(https)
+    会报 CERTIFICATE_VERIFY_FAILED；改用随包分发的 certifi CA（SSL_CERT_FILE 优先）。
+    """
+    override = os.environ.get("SSL_CERT_FILE")
+    if override and os.path.isfile(override):
+        return override
+    candidates: list[str] = []
+    try:
+        import certifi  # requests 的依赖，PyInstaller 会一并打包
+        candidates.append(certifi.where())
+    except Exception:  # noqa: BLE001 - 缺 certifi 时退回下面的包内路径
+        pass
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        candidates.append(os.path.join(base, "certifi", "cacert.pem"))
+        candidates.append(os.path.join(os.path.dirname(base), "Resources", "certifi", "cacert.pem"))
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    return None
+
+
+def ssl_context() -> ssl.SSLContext:
+    cafile = ca_bundle()
+    return ssl.create_default_context(cafile=cafile) if cafile else ssl.create_default_context()
+
+
+def decode_body(raw: bytes, encoding: str) -> bytes:
+    """按 Content-Encoding 解压响应体。
+
+    CDN/WAF 可能不经请求就压缩 JSON（实测 uuWAF 会 gzip 清单），urllib 不会自动解压。
+    """
+    encoding = (encoding or "").strip().lower()
+    if encoding in ("", "identity"):
+        return raw
+    try:
+        if encoding in ("gzip", "x-gzip"):
+            return gzip.decompress(raw)
+        if encoding == "deflate":
+            return zlib.decompress(raw)
+    except (OSError, zlib.error) as exc:
+        raise UpdateError(f"响应解压失败（{encoding}）") from exc
+    raise UpdateError(f"不支持的压缩格式：{encoding}")
 
 
 # ---------- 当前环境 ----------
@@ -244,10 +297,11 @@ def _read_payload(url: str) -> dict:
         req = urllib.request.Request(url, headers={
             "User-Agent": USER_AGENT,
             "Accept": "application/json",
+            "Accept-Encoding": "gzip",
         })
         try:
-            with urllib.request.urlopen(req, timeout=_timeout()) as resp:
-                raw = resp.read()
+            with urllib.request.urlopen(req, timeout=_timeout(), context=ssl_context()) as resp:
+                raw = decode_body(resp.read(), resp.headers.get("Content-Encoding"))
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 raise UpdateError("地址不存在（404）") from exc

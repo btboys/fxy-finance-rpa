@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import os
 import re
@@ -163,16 +164,26 @@ def _download_one(url: str, dest: str, asset: dict) -> str:
     req = urllib.request.Request(url, headers={
         "User-Agent": USER_AGENT,
         "Accept": "application/octet-stream",
+        "Accept-Encoding": "identity",   # 安装包不要被 CDN 压缩，否则 sha256 对不上
     })
     hasher = hashlib.sha256()
     downloaded = 0
     total = int(asset.get("size") or 0)
     last_emit = 0.0
     try:
-        with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT) as resp, open(dest, "wb") as fh:
-            total = int(resp.headers.get("Content-Length") or total or 0)
+        with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT,
+                                    context=version.ssl_context()) as resp, open(dest, "wb") as fh:
+            encoding = (resp.headers.get("Content-Encoding") or "").lower()
+            if encoding in ("gzip", "x-gzip"):
+                stream = gzip.GzipFile(fileobj=resp)
+                total = 0        # 压缩后长度不等于文件长度，进度按未知处理
+            elif encoding in ("", "identity"):
+                stream = resp
+                total = int(resp.headers.get("Content-Length") or total or 0)
+            else:
+                raise UpdateError(f"不支持的压缩格式：{encoding}")
             while True:
-                chunk = resp.read(CHUNK)
+                chunk = stream.read(CHUNK)
                 if not chunk:
                     break
                 fh.write(chunk)

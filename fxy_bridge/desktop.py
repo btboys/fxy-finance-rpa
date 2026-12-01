@@ -50,6 +50,24 @@ def _default_cookie_jar() -> str:
     return jar
 
 
+def check_update_cli() -> int:
+    """诊断入口：在打包环境里跑一次更新检查，用于排查 TLS / 更新源连通性。"""
+    from .core import version
+
+    info = version.info(force=True)
+    summary = {
+        "current": info.get("current"),
+        "provider": info.get("provider"),
+        "latest": (info.get("latest") or {}).get("version"),
+        "hasUpdate": info.get("hasUpdate"),
+        "canInstall": info.get("canInstall"),
+        "caBundle": version.ca_bundle(),
+        "error": info.get("error"),
+    }
+    print(json.dumps(summary, ensure_ascii=False))
+    return 0 if not info.get("error") else 1
+
+
 def self_test() -> int:
     """打包产物冒烟：起服务，校验静态页与鉴权接口，结果写临时文件并返回退出码。"""
     port = _free_port()
@@ -91,6 +109,8 @@ def self_test() -> int:
 def main() -> int:
     if "--self-test" in sys.argv[1:]:
         return self_test()
+    if "--check-update" in sys.argv[1:]:
+        return check_update_cli()
     os.environ.setdefault("FXY_COOKIE_JAR", _default_cookie_jar())
     port = _free_port()
     httpd = make_server("127.0.0.1", port)

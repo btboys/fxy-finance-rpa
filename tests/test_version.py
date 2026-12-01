@@ -2,8 +2,10 @@
 
 运行：python3 -m unittest tests.test_version -v
 """
+import gzip
 import json
 import os
+import ssl
 import tempfile
 import threading
 import time
@@ -57,11 +59,19 @@ class _Handler(BaseHTTPRequestHandler):
         elif self.path == "/asset-corrupt":
             body = b"XYZ"
             ctype = "application/octet-stream"
+        elif self.path == "/gz-manifest.json":
+            body = gzip.compress(json.dumps(RELEASE).encode())
+            ctype = "application/json"
+        elif self.path == "/gz-asset":
+            body = gzip.compress(PAYLOAD)
+            ctype = "application/octet-stream"
         else:
             self.send_error(404)
             return
         self.send_response(200)
         self.send_header("Content-Type", ctype)
+        if self.path in ("/gz-manifest.json", "/gz-asset"):
+            self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -203,6 +213,25 @@ class VersionTest(unittest.TestCase):
             os.environ["FXY_UPDATE_MANIFEST"] = ""
         self.assertEqual(info["provider"], "github")
         self.assertEqual(info["latest"]["asset"]["name"], "FxyBridge-macos.zip")
+
+    def test_read_payload_handles_gzip(self):
+        """CDN 可能不经请求就 gzip（实测 uuWAF 会压清单），必须解压后再解析。"""
+        raw = version._read_payload(self.base + "/gz-manifest.json")
+        self.assertEqual(raw["tag_name"], "v9.9.9")
+
+    def test_download_decompresses_gzip_asset(self):
+        asset = {
+            "name": "gz.zip",
+            "urls": [self.base + "/gz-asset"],
+            "size": len(PAYLOAD),
+            "sha256": SHA256,
+            "version": "9.9.9",
+        }
+        with mock.patch.object(version, "is_desktop", return_value=True):
+            updater.start(asset)
+            self._wait_stage("downloaded")
+        with open(os.path.join(os.environ["FXY_UPDATE_DIR"], asset["name"]), "rb") as fh:
+            self.assertEqual(fh.read(), PAYLOAD)
 
     def test_gitee_fallback_when_github_down(self):
         os.environ["FXY_UPDATE_API"] = "http://127.0.0.1:1/api"
@@ -353,6 +382,23 @@ class ManifestToolTest(unittest.TestCase):
             os.environ["FXY_UPDATE_MANIFEST"] = ""
         self.assertEqual(info["provider"], "manifest")
         self.assertTrue(info["hasUpdate"])
+
+    def test_ca_bundle_prefers_ssl_cert_file(self):
+        path = os.path.join(_TMP, "custom-ca.pem")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("-----BEGIN CERTIFICATE-----\n")
+        os.environ["SSL_CERT_FILE"] = path
+        try:
+            self.assertEqual(version.ca_bundle(), path)
+        finally:
+            os.environ.pop("SSL_CERT_FILE", None)
+
+    def test_ca_bundle_falls_back_to_certifi(self):
+        os.environ.pop("SSL_CERT_FILE", None)
+        cafile = version.ca_bundle()
+        self.assertIsNotNone(cafile)
+        self.assertTrue(os.path.isfile(cafile))
+        self.assertEqual(version.ssl_context().verify_mode, ssl.CERT_REQUIRED)
 
     def test_version_files_in_sync(self):
         """版本号三处必须一致，否则发布出去的包与 tag 会对不上。"""
