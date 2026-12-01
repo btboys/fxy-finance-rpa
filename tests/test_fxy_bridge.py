@@ -281,11 +281,18 @@ class FxyBridgeTest(unittest.TestCase):
         finally:
             FakeJdyClient.vouchers_empty = False
 
-        # 重新导入成功 -> 该账套失败记录自动移除
+        # 重新导入成功 -> 该账套失败记录自动移除；期初不平则转为常驻告警
         r = s.post(base + "/api/import", json={
             "platform": "jdy", "acctId": "9001", "companyName": "账套A"})
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual(s.get(base + "/api/failures/jdy").json()["failures"], [])
+        issues = s.get(base + "/api/failures/jdy").json()
+        self.assertEqual(issues["failures"], [])
+        self.assertEqual(len(issues["warnings"]), 1)
+        self.assertEqual(issues["warnings"][0]["acctId"], "9001")
+        self.assertIn("期初借贷不平衡", issues["warnings"][0]["msg"])
+        # 只清告警
+        self.assertGreaterEqual(s.post(base + "/api/failures/jdy/clear", json={"kind": "warning"}).json()["cleared"], 1)
+        self.assertEqual(s.get(base + "/api/failures/jdy").json()["warnings"], [])
 
         # 清空接口
         from fxy_bridge.core import failures

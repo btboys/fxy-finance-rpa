@@ -36,5 +36,5 @@ export const api = {
   importOne: (d) => post("/api/import", d),
   // 导入失败记录（本地服务端落盘，可二次查阅）
   failures: (id) => req(`/api/failures/${id}`),
-  clearFailures: (id) => post(`/api/failures/${id}/clear`, {}),
+  clearFailures: (id, kind) => post(`/api/failures/${id}/clear`, kind ? { kind } : {}),
 };

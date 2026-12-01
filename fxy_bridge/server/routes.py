@@ -72,7 +72,11 @@ def handle_get(h, path: str) -> bool:
 
     fm = _FAILURES_ROUTE.match(path)
     if fm and not fm.group(2):
-        h._json(HTTPStatus.OK, {"failures": failures.load(fm.group(1))})
+        pid_ = fm.group(1)
+        h._json(HTTPStatus.OK, {
+            "failures": failures.load(pid_, "failure"),
+            "warnings": failures.load(pid_, "warning"),
+        })
         return True
 
     if path == "/api/fxy/me":
@@ -207,7 +211,9 @@ def handle_post(h, path: str) -> bool:
 
     fm = _FAILURES_ROUTE.match(path)
     if fm and fm.group(2):
-        h._json(HTTPStatus.OK, {"cleared": failures.clear(fm.group(1))})
+        body = h._body()
+        kind = body.get("kind") or None
+        h._json(HTTPStatus.OK, {"cleared": failures.clear(fm.group(1), kind)})
         return True
 
     m = _PLATFORM_ROUTE.match(path)
@@ -329,6 +335,7 @@ def _import(h) -> None:
 
     def fail(status, message: str, code: str = "") -> None:
         """失败响应 + 落盘失败记录（前端可事后查阅）。"""
+        failures.drop(pid, acct_id, "warning")
         failures.record(pid, acct_id=acct_id, name=acct_name, message=message, code=code)
         h._json(status, {"error": message, "code": code or None})
 
@@ -374,7 +381,13 @@ def _import(h) -> None:
     except requests.RequestException as e:
         fail(HTTPStatus.BAD_GATEWAY, f"连接纷析云失败：{e}")
         return
-    failures.drop(pid, acct_id)
+    failures.drop(pid, acct_id, "failure")
+    warning = _balance_warning(payload).get("balanceWarning")
+    if warning:
+        failures.record(pid, acct_id=acct_id, name=acct_name, message=warning,
+                        kind="warning")
+    else:
+        failures.drop(pid, acct_id, "warning")
     h._json(HTTPStatus.OK, {
         "ok": True,
         "subjects": len(payload.subjects),

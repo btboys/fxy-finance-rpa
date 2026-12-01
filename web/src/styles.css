@@ -592,6 +592,19 @@ select:focus-visible {
   font-weight: 600;
 }
 
+.failbar--warn {
+  border-color: #f0e2c4;
+  background: #fdf9ef;
+}
+
+.failbar--warn .failbar__dot {
+  background: #d99400;
+}
+
+.failbar--warn .failbar__text b {
+  color: #a86c00;
+}
+
 .failbar__time {
   margin-left: 10px;
   color: var(--sub);
@@ -605,8 +618,21 @@ select:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  max-height: 420px;
+  max-height: 460px;
   overflow: auto;
+}
+
+.fail-section {
+  margin: 6px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--red);
+  letter-spacing: 0.2px;
+}
+
+.fail-section--warn {
+  color: #a86c00;
+  margin-top: 12px;
 }
 
 .fail-item {
@@ -635,6 +661,15 @@ select:focus-visible {
   font-size: 11.5px;
   color: var(--sub);
   white-space: nowrap;
+}
+
+.fail-item--warn {
+  border-color: #f0e2c4;
+}
+
+.fail-item--warn .fail-item__msg {
+  background: #fdf9ef;
+  color: #8a6a25;
 }
 
 .fail-item__msg {

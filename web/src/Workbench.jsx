@@ -142,31 +142,35 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(null);
 
-  // 导入失败记录：本地服务端落盘（跨重启/跨端口保留），可随时二次查阅
+  // 导入问题记录（失败 / 告警）：本地服务端落盘（跨重启/跨端口保留），可随时二次查阅
   const [failures, setFailures] = useState([]);
+  const [warnings, setWarnings] = useState([]);
   const [failOpen, setFailOpen] = useState(false);
 
   const refreshFailures = useCallback(() => {
     api
       .failures(platform.id)
-      .then((d) => setFailures(d.failures || []))
+      .then((d) => {
+        setFailures(d.failures || []);
+        setWarnings(d.warnings || []);
+      })
       .catch(() => {});
   }, [platform.id]);
 
-  const clearFailures = () => {
+  const clearIssues = (kind) => {
     api
-      .clearFailures(platform.id)
-      .then(() => setFailures([]))
+      .clearFailures(platform.id, kind)
+      .then(() => (kind === "warning" ? setWarnings([]) : setFailures([])))
       .catch((e) => message.error(e.message));
   };
 
-  const copyFailures = () => {
-    const text = failures
-      .map((f) => `${f.name || f.acctId}\t${fmtTime(f.at)}\t${f.msg}`)
-      .join("\n");
+  const copyIssues = () => {
+    const lines = [...failures.map((f) => ["导入失败", f]), ...warnings.map((f) => ["导入告警", f])]
+      .map(([tag, f]) => `[${tag}] ${f.name || f.acctId}\t${fmtTime(f.at)}\t${f.msg}`);
+    const text = lines.join("\n");
     if (navigator.clipboard && text) {
       navigator.clipboard.writeText(text).then(
-        () => message.success("失败详情已复制"),
+        () => message.success("问题详情已复制"),
         () => message.error("复制失败，请手动选择文本")
       );
     }
@@ -281,6 +285,8 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
     setAcctNotice(null);
     setCorpPick(null);
     setFailOpen(false);
+    setFailures([]);
+    setWarnings([]);
     setSelected([]);
     setStatus({});
     setProgress(null);
@@ -798,7 +804,7 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
         ) : null}
       </div>
 
-      {/* 导入失败记录：常驻可复查（不随 toast 消失） */}
+      {/* 导入问题记录：常驻可复查（不随 toast 消失） */}
       {failures.length > 0 ? (
         <div className="app__inner failbar" role="status">
           <span className="failbar__dot" aria-hidden="true" />
@@ -810,7 +816,23 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
           <button type="button" className="btn btn--link" onClick={() => setFailOpen(true)}>
             查看失败详情
           </button>
-          <button type="button" className="btn btn--link btn--muted" onClick={clearFailures}>
+          <button type="button" className="btn btn--link btn--muted" onClick={() => clearIssues("failure")}>
+            清空记录
+          </button>
+        </div>
+      ) : null}
+      {warnings.length > 0 ? (
+        <div className="app__inner failbar failbar--warn" role="status">
+          <span className="failbar__dot" aria-hidden="true" />
+          <span className="failbar__text">
+            导入告警 <b>{warnings.length}</b> 个账套
+            {warnings[0] && warnings[0].at ? <span className="failbar__time">· 最近 {fmtTime(warnings[0].at)}</span> : null}
+          </span>
+          <span className="topbar__spacer" />
+          <button type="button" className="btn btn--link" onClick={() => setFailOpen(true)}>
+            查看告警详情
+          </button>
+          <button type="button" className="btn btn--link btn--muted" onClick={() => clearIssues("warning")}>
             清空记录
           </button>
         </div>
@@ -1024,13 +1046,14 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
         open={failOpen}
         onCancel={() => setFailOpen(false)}
         footer={null}
-        width={640}
-        title={`导入失败记录（${failures.length}）`}
-        styles={{ body: { paddingTop: 8 } }}
+        width={660}
+        title={`导入问题记录（失败 ${failures.length} · 告警 ${warnings.length}）`}
+        styles={{ body: { paddingTop: 4 } }}
       >
         <div className="fail-list">
+          {failures.length ? <div className="fail-section">导入失败</div> : null}
           {failures.map((f) => (
-            <div className="fail-item" key={`${f.acctId}-${f.at}`}>
+            <div className="fail-item" key={`f-${f.acctId}-${f.at}`}>
               <div className="fail-item__head">
                 <b>{f.name || f.acctId}</b>
                 <span className="fail-item__id">ID {f.acctId}</span>
@@ -1040,21 +1063,32 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
               <div className="fail-item__msg">{f.msg}</div>
             </div>
           ))}
+          {warnings.length ? <div className="fail-section fail-section--warn">导入告警（数据质量问题，未阻断导入）</div> : null}
+          {warnings.map((f) => (
+            <div className="fail-item fail-item--warn" key={`w-${f.acctId}-${f.at}`}>
+              <div className="fail-item__head">
+                <b>{f.name || f.acctId}</b>
+                <span className="fail-item__id">ID {f.acctId}</span>
+                <span className="fail-item__time">{fmtTime(f.at)}</span>
+              </div>
+              <div className="fail-item__msg">{f.msg}</div>
+            </div>
+          ))}
         </div>
         <div className="fail-actions">
-          <button type="button" className="btn btn--ghost" onClick={copyFailures}>
+          <button type="button" className="btn btn--ghost" onClick={copyIssues}>
             复制全部
           </button>
-          <button
-            type="button"
-            className="btn btn--ghost"
-            onClick={() => {
-              clearFailures();
-              setFailOpen(false);
-            }}
-          >
-            清空记录
-          </button>
+          {failures.length ? (
+            <button type="button" className="btn btn--ghost" onClick={() => clearIssues("failure")}>
+              清空失败记录
+            </button>
+          ) : null}
+          {warnings.length ? (
+            <button type="button" className="btn btn--ghost" onClick={() => clearIssues("warning")}>
+              清空告警记录
+            </button>
+          ) : null}
         </div>
       </Modal>
     </div>

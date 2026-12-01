@@ -38,6 +38,22 @@ class FailuresStoreTest(unittest.TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["msg"], "第二次失败")
 
+    def test_失败与告警分类型(self):
+        failures.record("nmy", acct_id=1, name="A店", message="导入失败")
+        failures.record("nmy", acct_id=1, name="A店", message="期初不平衡", kind="warning")
+        self.assertEqual(len(failures.load("nmy", "failure")), 1)
+        self.assertEqual(len(failures.load("nmy", "warning")), 1)
+        self.assertEqual(failures.load("nmy", "warning")[0]["msg"], "期初不平衡")
+        # 只清告警，失败记录保留
+        self.assertEqual(failures.clear("nmy", "warning"), 1)
+        self.assertEqual(len(failures.load("nmy", "failure")), 1)
+        self.assertEqual(failures.load("nmy", "warning"), [])
+        # 重新导入成功后只移除失败记录
+        failures.record("nmy", acct_id=1, name="A店", message="期初不平衡", kind="warning")
+        failures.drop("nmy", 1, "failure")
+        self.assertEqual(failures.load("nmy", "failure"), [])
+        self.assertEqual(len(failures.load("nmy", "warning")), 1)
+
     def test_成功后移除与清空(self):
         failures.record("nmy", acct_id=1, name="A店", message="失败")
         failures.drop("nmy", 1)

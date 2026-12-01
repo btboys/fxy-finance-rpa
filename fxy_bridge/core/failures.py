@@ -4,8 +4,9 @@
 localStorage 按 origin 隔离无法跨重启保留。故失败记录由本地服务端统一落盘：
     <数据目录>/import-failures.json      （可用 FXY_FAILURES_FILE 覆盖）
 
-每条记录：{platform, acctId, name, msg, code, at(毫秒)}；同一账套重复失败只保留最新一条，
-按时间倒序，最多 200 条。导入成功后自动移除该账套的旧失败记录。
+每条记录：{platform, kind, acctId, name, msg, code, at(毫秒)}；kind 为 failure（导入失败）
+或 warning（导入成功但有数据质量问题，如期初借贷不平）。同一账套同类记录只保留最新一条，
+按时间倒序，最多 200 条。导入成功后自动移除该账套的 failure 记录。
 """
 
 from __future__ import annotations
@@ -56,19 +57,23 @@ def _write(items: list[dict]) -> None:
         raise
 
 
-def load(platform: str | None = None) -> list[dict]:
-    """读取失败记录（按时间倒序）；platform 为空时返回全部。"""
+def load(platform: str | None = None, kind: str | None = None) -> list[dict]:
+    """读取记录（按时间倒序）；platform / kind 为空表示不过滤。"""
     with _LOCK:
         items = _read()
     if platform:
         items = [x for x in items if str(x.get("platform")) == str(platform)]
+    if kind:
+        items = [x for x in items if str(x.get("kind") or "failure") == kind]
     return items
 
 
-def record(platform: str, *, acct_id, name: str, message: str, code: str = "") -> dict:
-    """记录一次导入失败；同一账套只保留最新一条。"""
+def record(platform: str, *, acct_id, name: str, message: str,
+           code: str = "", kind: str = "failure") -> dict:
+    """记录一次导入问题；同一账套同类记录只保留最新一条。"""
     entry = {
         "platform": platform,
+        "kind": kind,
         "acctId": str(acct_id),
         "name": name or str(acct_id),
         "msg": message,
@@ -77,27 +82,33 @@ def record(platform: str, *, acct_id, name: str, message: str, code: str = "") -
     }
     with _LOCK:
         items = [x for x in _read()
-                 if not (str(x.get("platform")) == platform and str(x.get("acctId")) == entry["acctId"])]
+                 if not (str(x.get("platform")) == platform
+                         and str(x.get("acctId")) == entry["acctId"]
+                         and str(x.get("kind") or "failure") == kind)]
         items.insert(0, entry)
         _write(items[:MAX_RECORDS])
     return entry
 
 
-def drop(platform: str, acct_id) -> None:
-    """导入成功后移除该账套的失败记录。"""
+def drop(platform: str, acct_id, kind: str | None = None) -> None:
+    """移除某账套记录（kind 为空表示全部类型）。"""
     with _LOCK:
         items = _read()
         kept = [x for x in items
-                if not (str(x.get("platform")) == platform and str(x.get("acctId")) == str(acct_id))]
+                if not (str(x.get("platform")) == platform
+                        and str(x.get("acctId")) == str(acct_id)
+                        and (kind is None or str(x.get("kind") or "failure") == kind))]
         if len(kept) != len(items):
             _write(kept)
 
 
-def clear(platform: str) -> int:
-    """清空指定平台的失败记录，返回删除条数。"""
+def clear(platform: str, kind: str | None = None) -> int:
+    """清空指定平台的记录（kind 为空表示全部类型），返回删除条数。"""
     with _LOCK:
         items = _read()
-        kept = [x for x in items if str(x.get("platform")) != str(platform)]
+        kept = [x for x in items
+                if not (str(x.get("platform")) == platform
+                        and (kind is None or str(x.get("kind") or "failure") == kind))]
         if len(kept) != len(items):
             _write(kept)
         return len(items) - len(kept)
