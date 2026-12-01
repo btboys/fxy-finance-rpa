@@ -18,7 +18,8 @@ Infrastructure   fxy_bridge/platforms/jdy/*（精斗云 HTTP 客户端/清洗）
 
 | 目录 | 职责 |
 |---|---|
-| `fxy_bridge/core/` | 平台无关：错误体系（BridgeError/TwoFactorRequired/SessionError）、导入载荷、准则识别、会话存储 |
+| `fxy_bridge/core/` | 平台无关：错误体系（BridgeError/TwoFactorRequired/SessionError）、导入载荷、准则识别、会话存储、凭据加密、失败留档 |
+| `fxy_bridge/core/version.py` · `updater.py` | 客户端版本与更新：更新源链（主域名清单 → GitHub → Gitee，单源超时切换）、本地缓存 + 离线回退、资产按平台挑选、多地址下载与 sha256 校验、替换安装 |
 | `fxy_bridge/platforms/` | 来源平台适配器 + 注册表；`base.py` 定义契约，`registry.py` 注册与平台卡片数据 |
 | `fxy_bridge/platforms/jdy/` | 精斗云：`client.py`（HTTP 复刻登录/业务会话）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |
 | `fxy_bridge/platforms/nmy/` | 柠檬云：`client.py`（OAuth2 登录/账套/科目/凭证）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |

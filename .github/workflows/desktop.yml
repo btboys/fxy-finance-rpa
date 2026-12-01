@@ -6,7 +6,24 @@ on:
     tags: ["v*"]
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: tag 与代码版本一致
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: python
+        run: |
+          import os, pathlib, re, sys
+          src = pathlib.Path("fxy_bridge/__init__.py").read_text(encoding="utf-8")
+          ver = re.search(r'__version__\s*=\s*"([^"]+)"', src).group(1)
+          tag = os.environ["GITHUB_REF_NAME"].lstrip("v")
+          if tag != ver:
+              sys.exit(f"版本号不一致：tag={tag}，代码={ver}（先改 fxy_bridge/__init__.py 与 pyproject.toml）")
+          print("version ok:", ver)
+
   macos:
+    needs: version
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +41,7 @@ jobs:
           path: dist/FxyBridge-macos.zip
 
   windows:
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -44,7 +62,8 @@ jobs:
           choco install innosetup --no-progress -y
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { throw "ISCC not found" }
-          & $iscc "packaging\windows_installer.iss"
+          $ver = (Select-String -Path "fxy_bridge\__init__.py" -Pattern '__version__ = "([^"]+)"').Matches.Groups[1].Value
+          & $iscc "/DAppVer=$ver" "packaging\windows_installer.iss"
       - uses: actions/upload-artifact@v4
         with:
           name: FxyBridge-windows

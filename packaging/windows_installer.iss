@@ -2,7 +2,10 @@
 ; AppId 沿用旧版 GUID，保证 JdyRpa 老安装可原地升级
 #define AppName "纷析云旧账导入"
 #define AppExe "FxyBridge.exe"
-#define AppVer "0.5.0"
+; 版本号由 CI 用 /DAppVer=<ver> 覆盖（取自 fxy_bridge.__version__），源码直接打包时用下面的默认值
+#ifndef AppVer
+  #define AppVer "0.5.0"
+#endif
 
 [Setup]
 AppId={{7F1C3B52-2B7E-4A6E-9C1D-9A0B5E6C4D21}

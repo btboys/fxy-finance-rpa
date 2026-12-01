@@ -15,6 +15,12 @@
     POST /api/import                        批量导入单账套（platform + acctId + companyName + ...）
     GET  /api/failures/{platform}           导入失败记录（本地落盘，可二次查阅）
     POST /api/failures/{platform}/clear     清空该平台失败记录
+    GET  /api/version                       当前版本 + 缓存的更新检查结果（不出网）
+    POST /api/version/check                 检查更新（body force=true 绕过 6 小时缓存）
+    POST /api/update/download               下载匹配当前系统的更新包（后台，进度轮询）
+    GET  /api/update/status                 下载 / 安装进度
+    POST /api/update/apply                  安装并重启（仅桌面端）
+    POST /api/update/prefs                  保存更新偏好（autoUpdate）
 
 错误语义：未登录 401 · 产品会话失效 409 · 上游错误 502 · 能力不支持 404。
 """
@@ -28,7 +34,7 @@ from http import HTTPStatus
 
 import requests
 
-from ..core import failures
+from ..core import failures, updater, version
 from ..core.errors import BridgeError, SessionError, TwoFactorRequired
 from ..fxy.client import FxyClient
 from ..platforms import registry
@@ -72,6 +78,14 @@ def handle_get(h, path: str) -> bool:
 
     if path == "/api/platforms":
         h._json(HTTPStatus.OK, {"platforms": registry.list_platforms()})
+        return True
+
+    if path == "/api/version":
+        h._json(HTTPStatus.OK, version.cached_info())
+        return True
+
+    if path == "/api/update/status":
+        h._json(HTTPStatus.OK, updater.status())
         return True
 
     fm = _FAILURES_ROUTE.match(path)
@@ -209,6 +223,27 @@ def handle_post(h, path: str) -> bool:
         h._json(HTTPStatus.OK, {"ok": True})
         return True
 
+    if path == "/api/version/check":
+        force = bool((h._body() or {}).get("force"))
+        h._json(HTTPStatus.OK, version.info(force=force))
+        return True
+
+    if path == "/api/update/prefs":
+        body = h._body() or {}
+        if not isinstance(body.get("autoUpdate"), bool):
+            h._json(HTTPStatus.BAD_REQUEST, {"error": "autoUpdate 需为布尔值"})
+            return True
+        h._json(HTTPStatus.OK, version.save_prefs(autoUpdate=body["autoUpdate"]))
+        return True
+
+    if path == "/api/update/download":
+        _update_start(h)
+        return True
+
+    if path == "/api/update/apply":
+        _update_apply(h)
+        return True
+
     if path == "/api/import":
         _import(h)
         return True
@@ -249,6 +284,36 @@ def handle_post(h, path: str) -> bool:
         return True
     h._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
     return True
+
+
+# ---------- 版本更新 ----------
+
+def _update_start(h) -> None:
+    """下载更新包：资产由检查结果决定，后台下载 + 轮询进度。"""
+    info = version.info()
+    asset = (info.get("latest") or {}).get("asset")
+    if not info.get("hasUpdate"):
+        h._json(HTTPStatus.CONFLICT, {"error": info.get("error") or "已是最新版本"})
+        return
+    if not asset:
+        h._json(HTTPStatus.CONFLICT, {"error": "没有匹配当前系统的更新包，请到下载页手动安装"})
+        return
+    asset = {**asset, "version": (info.get("latest") or {}).get("version")}
+    try:
+        h._json(HTTPStatus.OK, updater.start(asset))
+    except updater.UpdateError as e:
+        h._json(HTTPStatus.CONFLICT, {"error": str(e)})
+
+
+def _update_apply(h) -> None:
+    """安装已下载的更新包并重启；响应写出后进程退出，交给替换脚本收尾。"""
+    try:
+        result = updater.apply()
+    except updater.UpdateError as e:
+        h._json(HTTPStatus.CONFLICT, {"error": str(e)})
+        return
+    h._json(HTTPStatus.OK, {"ok": True, **result})
+    updater.schedule_exit()
 
 
 def _platform_login(h, pid: str, meta: dict) -> None:

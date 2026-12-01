@@ -27,12 +27,18 @@ packaging/           # macOS / Windows 打包脚本与 Inno Setup
 
 ## 下载安装（普通用户）
 
-到 [Releases](https://github.com/btboys/fxy-finance-rpa/releases) 下载最新版本：
+国内用户优先走官网镜像（部署在纷析云主域名，客户端默认也从这个地址检查更新）：
 
-- macOS（Apple Silicon）：`FxyBridge-<ver>-macos-arm64.dmg` / `.zip`，拖到「应用程序」即可；
+- macOS（Apple Silicon）：<https://f3.fenxi365.com/download/FxyBridge-macos.zip>，解压后拖到「应用程序」；
+- Windows：<https://f3.fenxi365.com/download/FxyBridge-Setup.exe>（安装版）。
+
+备用入口 [Releases](https://github.com/btboys/fxy-finance-rpa/releases)（国内访问较慢）：
+
+- macOS：`FxyBridge-<ver>-macos-arm64.dmg` / `.zip`；
 - Windows：`FxyBridge-Setup-<ver>.exe`（安装版）或 `FxyBridge.exe`（免安装单文件）。
 
 未签名应用首次打开会被系统拦截，放行方式见下方「桌面客户端 → 分发注意」。
+装好后客户端会在启动时自动检查新版本并提示升级，见「版本与自动更新」。
 
 ## 从源码安装
 
@@ -134,12 +140,65 @@ pwsh packaging/build_windows.ps1     # Windows：dist/FxyBridge.exe（单文件�
   产物 `FxyBridge-macos.zip`、`FxyBridge.exe`、`FxyBridge-Setup-<ver>.exe`。
   自测即 `--self-test`：起服务 → 校验静态页 → `/api/platforms/jdy/me` 返回 401 → 写临时目录 `fxybridge-selftest.json` → 退出码判定。
 
+## 版本与自动更新
+
+顶栏右侧显示当前版本（如 `v0.5.0`），点击打开「版本与更新」面板：
+
+- 当前版本 / 最新版本 / 发布日期 / 更新说明（Markdown：标题、列表、加粗、代码、链接）；
+- 「检查更新」立即检查（绕过缓存）；启动时自动检查，命中 6 小时本地缓存则直接复用，
+  因此重启客户端不会反复请求更新源；离线或接口失败时回退上次结果并标注原因，不阻断使用；
+- 「自动更新」默认开启（开关落盘到 `<数据目录>/update-prefs.json`，重启仍生效）：
+  发现新版本即后台下载（顶栏版本号出现提示点），下载完成后提示「重启并安装」；
+  安装由本地服务端执行——macOS 解包替换 `.app` 后重启，Windows 运行 Setup 静默安装，源码运行或浏览器访问
+  时只提供下载页入口，不误装。
+
+### 更新源：默认走主域名，国内不碰 GitHub
+
+客户端按顺序尝试更新源，单源 6 秒超时即切下一个，任一成功即止：
+
+1. **主域名清单**：`https://f3.fenxi365.com/download/latest.json`（默认，国内直连）
+2. **GitHub Releases API**（备用）
+3. **Gitee 镜像**（配置 `FXY_GITEE_REPO` 后参与）
+
+发版时把安装包与清单放进 `client-front/public/download/`（部署后即主域名 `/download/`），
+客户端就完全不走 GitHub。清单用脚本按真实文件生成，sha256 由脚本计算，下载后强校验——镜像被篡改直接拒绝：
+
+```bash
+python3 packaging/make_manifest.py \
+  --version 0.6.0 \
+  --notes-file release-notes-0.6.0.md \
+  --asset macos=dist/FxyBridge-0.6.0-macos-arm64.zip \
+  --asset windows=dist/FxyBridge-Setup-0.6.0.exe \
+  --out ../financial-v5/client/client-front/public/download/latest.json
+```
+
+安装包文件名不做约定（清单里写死 name + urls），现有的 `JdyRpa-Setup.exe` / `JdyRpa-macos.zip`
+也能直接用。没放清单时会自动回退 GitHub，功能不中断。
+
+环境变量（优先级高于内置默认值）：
+
+```bash
+FXY_UPDATE_CHECK=0        # 关闭出网检查，只显示当前版本（内网 / 离线部署）
+FXY_UPDATE_MANIFEST=<url> # 覆盖清单地址；设为空串则关闭镜像、只用 GitHub
+FXY_GITEE_REPO=owner/repo # 启用 Gitee 镜像源
+FXY_UPDATE_PROXY=<prefix> # 给 GitHub 资产追加加速代理候选，如 https://ghfast.top
+FXY_UPDATE_TIMEOUT=6      # 单个更新源的超时秒数
+FXY_UPDATE_API=<url>      # 覆盖 GitHub 接口地址
+FXY_UPDATE_CACHE=<file>   # 覆盖检查结果缓存文件（<数据目录>/update-cache.json）
+FXY_UPDATE_PREFS=<file>   # 覆盖更新偏好文件（<数据目录>/update-prefs.json）
+FXY_UPDATE_DIR=<dir>      # 覆盖更新包下载目录（<数据目录>/updates）
+```
+
+发版前把 `fxy_bridge/__init__.py`、`pyproject.toml`、`web/package.json` 的版本号改为同一值并打同名 tag——
+CI 会校验 tag 与代码版本一致，不一致直接失败，避免客户端反复提示同一个更新。
+
 ## 测试
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
+- `test_version.py`：版本比较、发行资产选择、多源切换（镜像/Gitee/代理）、下载失败换源、清单生成与 `/api/version` 契约。
 - `test_fxy_bridge.py`：假纷析云服务端 + 替身精斗云客户端，验证 授权→登录→账套→批量导入 全链路与 nginx /api 前缀探测。
 - `test_platform_registry.py`：注册假平台适配器即可跑通全链路，验证多平台扩展点（编排层零改动）。
 - `test_import_mapper.py`：清洗与准则识别单测（样例取自实测返回）。

@@ -15,6 +15,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from ..core import updater
 from ..core.sessions import SessionStore
 from ..fxy.client import FxyClient
 from ..platforms import registry
@@ -147,6 +148,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def make_server(host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
     restore_session()
+    updater.ensure_clean()
     return ThreadingHTTPServer((host, port), Handler)
 
 

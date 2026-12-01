@@ -40,4 +40,12 @@ export const api = {
   platformQrPoll: (id, key) => post(`/api/platforms/${id}/qr-poll`, { key }),
   failures: (id) => req(`/api/failures/${id}`),
   clearFailures: (id, kind) => post(`/api/failures/${id}/clear`, kind ? { kind } : {}),
+  // 版本与更新（更新包下载/安装由本地服务端执行，浏览器不接触分发地址）
+  version: () => req("/api/version"),
+  // force=true 绕过服务端 6 小时缓存；启动检查用 false，避免每次启动都请求 GitHub
+  checkVersion: (force) => post("/api/version/check", force ? { force: true } : {}),
+  startUpdate: () => post("/api/update/download", {}),
+  updateStatus: () => req("/api/update/status"),
+  applyUpdate: () => post("/api/update/apply", {}),
+  saveUpdatePrefs: (d) => post("/api/update/prefs", d),
 };

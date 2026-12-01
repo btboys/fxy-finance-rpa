@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Modal, message } from "antd";
 import { api } from "./api.js";
 import { BRAND } from "./brand.js";
+import UpdateCenter from "./UpdateCenter.jsx";
 
 /* ============================================================
    设计方向：理性工具（Stripe 派）
@@ -576,6 +577,7 @@ export default function Workbench({ platforms, platform, onPlatformChange }) {
           <span className="topbar__chip">
             当前来源 <b>{platform.name}</b>
           </span>
+          <UpdateCenter />
         </div>
       </header>
 

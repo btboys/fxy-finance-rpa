@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 
+from . import __version__
 from .server.app import make_server
 
 WINDOW_TITLE = os.environ.get("FXY_BRAND_NAME", "纷析云") + "旧账导入"
@@ -64,11 +65,21 @@ def self_test() -> int:
             result["api_me_status"] = 200
         except urllib.error.HTTPError as exc:
             result["api_me_status"] = exc.code
+        try:
+            raw = urllib.request.urlopen(base + "/api/version", timeout=10).read()
+            vinfo = json.loads(raw.decode("utf-8"))
+            result["version"] = vinfo.get("current")
+            result["version_ok"] = vinfo.get("current") == __version__
+        except Exception as exc:  # noqa: BLE001 - 版本接口失败同样记为冒烟失败
+            result["version_ok"] = False
+            result["version_error"] = f"{type(exc).__name__}: {exc}"
     except Exception as exc:  # noqa: BLE001 - 冒烟阶段记录一切
         result["error"] = f"{type(exc).__name__}: {exc}"
     finally:
         httpd.shutdown()
-    ok = bool(result.get("html_ok")) and result.get("api_me_status") == 401
+    ok = (bool(result.get("html_ok"))
+          and result.get("api_me_status") == 401
+          and bool(result.get("version_ok")))
     result["ok"] = ok
     path = os.path.join(tempfile.gettempdir(), "fxybridge-selftest.json")
     with open(path, "w", encoding="utf-8") as f:
