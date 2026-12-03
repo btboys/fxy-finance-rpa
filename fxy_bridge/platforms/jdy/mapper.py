@@ -22,6 +22,38 @@ def _voucher_no(value) -> str:
     return text
 
 
+# 标准辅助核算开关 -> 类别名，顺序即精斗云凭证分录 accountName 里辅助编码的顺序
+# （实测：1902_02_01_01_01_001_001_0001 测试科目_… = 客户/供应商/职员/项目/部门/存货/自定义）。
+# 服务端 SyncJdyService 按「科目辅助类别顺序」逐位取凭证分录的辅助编码，
+# 顺序错位或漏类会导致辅助核算落错类别甚至丢失。
+_AUX_FLAG_ORDER = (
+    ("customerEnabled", "客户"),
+    ("supplierEnabled", "供应商"),
+    ("employeeEnabled", "职员"),
+    ("projectEnabled", "项目"),
+    ("departmentEnabled", "部门"),
+    ("inventoryEnabled", "存货"),
+)
+
+
+def _aux_categories(row: dict, class_name_by_id: dict[str, str]) -> list[str]:
+    """科目启用的辅助核算类别名（按分录辅助编码的顺序，自定义类别排在标准类别之后）。"""
+    names = [name for flag, name in _AUX_FLAG_ORDER if row.get(flag) is True]
+    custom_keys = sorted(
+        (key for key in row if key.startswith("itemClassId")),
+        key=lambda key: int(key[len("itemClassId"):] or 0),
+    )
+    for key in custom_keys:
+        class_id = str(row.get(key) or "0")
+        if class_id in ("", "0"):
+            continue
+        name_key = "itemClassName" + key[len("itemClassId"):]
+        name = class_name_by_id.get(class_id) or str(row.get(name_key) or "")
+        if name:
+            names.append(name)
+    return list(dict.fromkeys(names))
+
+
 def clean_subjects(accounts: list[dict], class_name_by_id: dict[str, str]) -> list[dict]:
     """科目行 -> 导入科目字段。class_name_by_id：辅助核算类别 id -> 名称。"""
     out = []
@@ -32,20 +64,34 @@ def clean_subjects(accounts: list[dict], class_name_by_id: dict[str, str]) -> li
             "type": str(row.get("groupName") or "").strip(),
             "balanceDirection": str(row.get("dcType") or "").strip(),
         }
-        item_class_id = str(row.get("itemClassId") or "0")
-        if item_class_id not in ("", "0"):
-            class_name = class_name_by_id.get(item_class_id) or str(row.get("itemClassName") or "")
-            if class_name:
-                vo["auxiliaryAccounting"] = class_name
+        aux_names = _aux_categories(row, class_name_by_id)
+        if aux_names:
+            vo["auxiliaryAccounting"] = "/".join(aux_names)
         cur = row.get("cur") or []
         if isinstance(cur, list):
             joined = "/".join(dict.fromkeys(str(c) for c in cur if str(c).upper() != "RMB"))
             if joined:
                 vo["currencyAccounting"] = joined
+        # 数量核算：开启后凭证分录才有数量/单价，科目必须同步「计量单位」，
+        # 否则目标账套科目未开启数量核算，凭证却带数量，口径不一致（服务端 unit 即数量核算）
+        if row.get("qtyAuxEnabled") is True:
+            unit = str(row.get("unit") or "").strip()
+            if unit:
+                vo["unit"] = unit
         if row.get("cash") is True:
             vo["cash"] = "是"
         out.append(vo)
     return out
+
+
+def _number(value) -> float | None:
+    """数值字段统一转换：空串/非法值返回 None。"""
+    if value in (None, ""):
+        return None
+    try:
+        return float(str(value).strip())
+    except ValueError:
+        return None
 
 
 def clean_vouchers(rows: list[dict]) -> list[dict]:
@@ -53,15 +99,13 @@ def clean_vouchers(rows: list[dict]) -> list[dict]:
 
     键名用服务端 VoucherJdyImportVo 的 @Alias 中文口径（hutool 按别名反序列化，
     英文字段名会全部落空导致「导入凭证数据为空」）。
+
+    分录字段实测：amount 本币 / amountFor 原币 / cur 币别 / rate 汇率 / qty 数量 / price 单价；
+    非数量核算与非外币分录的 qty/price 为 "0"、cur 为 "RMB"，不映射（服务端按本位币/无数量处理）。
     """
     out = []
     for row in rows:
         for entry in row.get("entries") or []:
-            amount = entry.get("amount")
-            try:
-                amount = float(str(amount).strip()) if amount not in (None, "") else None
-            except ValueError:
-                amount = None
             vo = {
                 "凭证字号": _voucher_no(row.get("voucherNo")),
                 "日期": row.get("date"),
@@ -70,10 +114,27 @@ def clean_vouchers(rows: list[dict]) -> list[dict]:
                 "制单人": row.get("userName"),
                 "审核人": row.get("checkName"),
             }
+            amount = _number(entry.get("amount"))
             if str(entry.get("dc")) == "1":
                 vo["借方金额"] = amount
             else:
                 vo["贷方金额"] = amount
+            qty = _number(entry.get("qty"))
+            if qty:
+                vo["数量"] = qty
+            price = _number(entry.get("price"))
+            if qty and price:
+                vo["单价"] = price
+            currency = str(entry.get("cur") or "").strip()
+            if currency and currency.upper() != "RMB":
+                vo["币别"] = currency
+                vo["外币代码"] = currency
+                original = _number(entry.get("amountFor"))
+                if original is not None:
+                    vo["原币金额"] = original
+                rate = _number(entry.get("rate"))
+                if rate:
+                    vo["汇率"] = rate
             out.append(vo)
     return out
 

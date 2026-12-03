@@ -355,10 +355,29 @@ app-token: <token>
 - `records` 总张数，`totalPage` 总页数；`totalDebit/totalCredit` 是**当前页**合计。
 - `checked: 0/1` 未审核/已审核；`posted` 已过账。
 
+### 5.1 分录（entries）按科目辅助核算展开
+
+实测（杨惠迁移专业版，科目 1902 开启全部 7 类辅助核算 + 数量 + 外币）：
+
+```json
+{"accountName":"1902_02_01_01_01_001_001_0001 测试科目_测试辅助核算_测试辅助核算_测试_测试_销售部_测试_测测测试 测试规格",
+ "cur":"USD","rate":"5","dc":1,"amount":"8000","amountFor":"1600","qty":"32","price":"50","qtyUnit":"","itemStr":""}
+```
+
+- **辅助核算不单独返回**，而是拼进 `accountName`：`科目编码[_辅助编码…] 科目名称[_辅助名称…]`，
+  编码顺序固定为 **客户 → 供应商 → 职员 → 项目 → 部门 → 存货 → 自定义类别**（与凭证辅助核算弹窗顺序一致，
+  自定义类别按 `itemClassId`、`itemClassId1`… 排在最后）。纷析云服务端按位置配对，类别顺序错位会落错类别。
+- `dc`：`1` 借 / `-1` 贷（**不是** `2`）。
+- `amount` 本位币金额、`amountFor` 原币金额、`rate` 汇率、`qty`/`price` 数量与单价（非数量核算为 `"0"`）、
+  `cur` 币别（本位币固定 `"RMB"`）。客户端映射为 `数量`/`单价`/`币别`/`外币代码`/`原币金额`/`汇率`，
+  `qty`/`price` 为 `0` 或 `cur` 为 `RMB` 时不写（走服务端本位币、无数量分支）。
+- 辅助名称里允许带空格（如存货「测试 测试规格」）：服务端 `VoucherJdyImportVo` 按首个空格切分编码侧与名称侧
+  （`split(" ", 2)`），名称段不再被空格截断。
+
 
 ---
 
-## 5.1 资产模块
+## 5.2 资产模块
 
 页面路由：`/assets/fixed-assets-cards`（卡片）、`/assets/fixed-assets-class`（类别）、`/assets/depreciation-detail-sheets`、`/assets/depreciation-summary-sheets`、`/assets/deprecition-voucher`（折旧凭证）、`/assets/fixed-assets-change-record`。
 接口命名空间：`/jdy-fi/<acctId>/fa/v1/…`。

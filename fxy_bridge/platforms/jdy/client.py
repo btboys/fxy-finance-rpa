@@ -50,7 +50,7 @@ VIP_HOST = "https://vip1-hz.jdy.com"
 ACCT_PRODUCT = "acct_v4"
 
 
-_AUX_CLASS_NAMES = {1: "客户", 2: "供应商", 3: "职员", 4: "存货", 5: "客户", 6: "部门"}
+_AUX_CLASS_NAMES = {1: "客户", 2: "职员", 3: "项目", 4: "存货", 5: "供应商", 6: "部门"}
 
 
 def _normalize_data_uri(uri: str) -> str:
@@ -624,7 +624,7 @@ class JdyClient:
             data = self.fi(method, path, params=params)
             rows = (data or {}).get("rows") if isinstance(data, dict) else data
             out[name] = rows if rows is not None else data
-        # 辅助核算项目：按 itemClassId 分类（1客户 2职员 3? 4存货 5供应商 6部门，标签优先取接口 itemClassName）
+        # 辅助核算项目：按 itemClassId 分类（实测 1客户 2职员 3项目 4存货 5供应商 6部门，标签优先取接口 itemClassName）
         aux = {}
         for class_id in range(1, 7):
             data = self.fi("GET", "/gl/v1/item/page", params={"page": 1, "rows": 500, "itemClassId": class_id})
