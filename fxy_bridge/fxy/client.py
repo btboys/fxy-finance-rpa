@@ -18,6 +18,10 @@ from ..core.model import ImportPayload
 
 DEFAULT_SESSION_FILE = os.path.expanduser("~/.fxy-bridge/fxy-session.json")
 
+# 登录设备标识：服务端按 device 做同端互斥（登录时注销同 device 的旧会话），网页端固定为 pc，
+# 客户端必须用独立 device，否则一次授权就会把用户在网页端的登录挤掉。
+LOGIN_DEVICE = "rpa"
+
 
 def _new_session(base: str = ""):
     """纷析云会话：浏览器 UA（南墙 WAF 会 403 掉 python-requests 默认 UA）+ 站点 Referer。"""
@@ -101,7 +105,7 @@ class FxyClient:
                 try:
                     resp = s.post(
                         base + prefix + "/login",
-                        data={"mobile": mobile, "password": password, "device": "pc"},
+                        data={"mobile": mobile, "password": password, "device": LOGIN_DEVICE},
                         timeout=(10, 30),
                     )
                     body = resp.json()

@@ -23,7 +23,7 @@ Infrastructure   fxy_bridge/platforms/jdy/*（精斗云 HTTP 客户端/清洗）
 | `fxy_bridge/platforms/` | 来源平台适配器 + 注册表；`base.py` 定义契约，`registry.py` 注册与平台卡片数据 |
 | `fxy_bridge/platforms/jdy/` | 精斗云：`client.py`（HTTP 复刻登录/业务会话）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |
 | `fxy_bridge/platforms/nmy/` | 柠檬云：`client.py`（OAuth2 登录/账套/科目/凭证）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |
-| `fxy_bridge/fxy/` | 目标系统纷析云：授权登录（/api 前缀自动探测）、`/sync/jdy/push` |
+| `fxy_bridge/fxy/` | 目标系统纷析云：授权登录（/api 前缀自动探测，登录 `device=rpa` 与网页端 `pc` 隔离）、`/sync/jdy/push` |
 | `fxy_bridge/server/` | 本地 HTTP 服务：`app.py`（静态资源/会话 cookie）、`routes.py`（泛化路由）、`static/`（前端产物） |
 | `web/` | React 前端：平台卡片（注册表驱动）、通用导入流程 ImportFlow |
 

@@ -12,6 +12,7 @@ from urllib.parse import parse_qs
 
 import requests
 
+from fxy_bridge.fxy.client import LOGIN_DEVICE
 from fxy_bridge.platforms import registry
 from fxy_bridge.platforms.jdy.adapter import JdyAdapter
 from fxy_bridge.server import app
@@ -133,6 +134,9 @@ class FakeFxy(BaseHTTPRequestHandler):
         if self.path == "/login":
             form = parse_qs(raw.decode())
             assert form.get("mobile") == ["13800000000"], form
+            # 服务端按 device 同端互斥：客户端必须用自己的 device，带 pc 会把网页端登录挤掉
+            assert form.get("device") == [LOGIN_DEVICE], form
+            assert LOGIN_DEVICE != "pc", "客户端 device 不能与网页端 pc 相同"
             self._json({"success": True, "data": {"realName": "测试用户"}}, {"Token-Value": TOKEN})
             return
         # 其余接口必须带授权头
