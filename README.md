@@ -8,6 +8,19 @@
 - 柠檬云接口实测文档：[docs/platforms/nmy.md](docs/platforms/nmy.md)
 - 架构与新平台接入指南：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
+## 迁移范围
+
+| 模块 | 内容 | 说明 |
+|---|---|---|
+| 科目 / 凭证 / 期初 | 全层级科目（辅助核算/外币/数量核算）、全量凭证、启用前期初余额 | 基础迁移，会计准则自动识别 |
+| 发票（v0.8.0+） | 销项 / 进项 / 费用发票及明细，数电票号码与票种归一，红冲/作废状态 | 按发票号幂等；与凭证双向关联 |
+| 日记账（v0.8.0+） | 出纳账户（现金/银行/其他货币资金）+ 全量流水，期初余额入账 | 银行流水号幂等去重；余额链重算；与凭证双向关联 |
+| 固定资产（v0.8.0+） | 资产类别 + 卡片（原值/已折旧月份/累计折旧/本年折旧/残值率） | 按账套当前期间迁移期初折旧，之后由纷析云按月续提，不重不漏 |
+
+发票 / 日记账 / 资产为**可选模块**：来源账套未开通或接口异常时自动降级为空，不影响科目凭证迁移。
+暂不迁移：发票 PDF 附件、流水回单图片、日记账辅助核算维度展开。
+新模块需纷析云服务端同步部署新版（`/sync/jdy/push` 扩展契约）后生效；对旧服务端向后兼容。
+
 ## 目录结构
 
 ```
@@ -32,9 +45,10 @@ packaging/           # macOS / Windows 打包脚本与 Inno Setup
 - macOS（Apple Silicon）：<https://f3.fenxi365.com/download/FxyBridge-macos.zip>，解压后拖到「应用程序」；
 - Windows：<https://f3.fenxi365.com/download/FxyBridge-Setup.exe>（安装版）。
 
-备用入口 [Releases](https://github.com/btboys/fxy-finance-rpa/releases)（国内访问较慢）：
+备用入口 [GitHub Releases](https://github.com/btboys/fxy-finance-rpa/releases)（国内访问较慢）
+或 [Gitee 镜像](https://gitee.com/gson/fxy-bridge/releases)（国内直连，代码与发行版同步）：
 
-- macOS：`FxyBridge-<ver>-macos-arm64.dmg` / `.zip`；
+- macOS：`FxyBridge-macos.zip`（Apple Silicon）；
 - Windows：`FxyBridge-Setup-<ver>.exe`（安装版）或 `FxyBridge.exe`（免安装单文件）。
 
 未签名应用首次打开会被系统拦截，放行方式见下方「桌面客户端 → 分发注意」。
@@ -146,7 +160,7 @@ pwsh packaging/build_windows.ps1     # Windows：dist/FxyBridge.exe（单文件�
 
 ## 版本与自动更新
 
-顶栏右侧显示当前版本（如 `v0.5.0`），点击打开「版本与更新」面板：
+顶栏右侧显示当前版本（如 `v0.8.0`），点击打开「版本与更新」面板：
 
 - 当前版本 / 最新版本 / 发布日期 / 更新说明（Markdown：标题、列表、加粗、代码、链接）；
 - 「检查更新」立即检查（绕过缓存）；启动时自动检查，命中 6 小时本地缓存则直接复用，
@@ -219,3 +233,9 @@ python3 -m unittest discover -s tests -v
 - 会话约 24 小时，`refresh_token` 自动续期；续期失败需重新登录。
 - 仅覆盖免费版（japigr）；代账版/专业版主机不同，未接入。
 - 非小企业准则账套的科目类别经服务端归一可能偏差，导入后需核对，详见 [docs/platforms/nmy.md](docs/platforms/nmy.md)。
+
+## 开源许可
+
+[Apache License 2.0](LICENSE) · Copyright 2026 纷析云（杭州）科技有限公司
+
+可自由使用、修改与分发（含商用），须保留版权与许可声明；含贡献者专利授权条款。
