@@ -434,6 +434,92 @@ POST /fa/v1/card/list
 
 ---
 
+## 5.3 发票模块（已接入迁移）
+
+页面路由：`/invoice/manage`（发票管理，销项/进项/费用三个页签）。接口命名空间：`/jdy-fi/<acctId>/vat/v1/…`。
+
+### 发票列表
+
+```http
+POST /vat/v1/invoice-list
+{"page":1,"pageSize":100,"periodFrom":20260101,"periodTo":20261231,"periodType":"1","feature":1}
+→ {"records":1,"totalPage":1,"page":1,"rows":[{…}],"total":{…},"allTotal":{…}}
+```
+
+- **`feature` 必传**：`1` 销项 / `2` 进项 / `3` 费用；不传时 records 恒为 0（实测）。
+- `periodFrom`/`periodTo` 为 **YYYYMMDD 整数**（开票日期范围）；`periodType` `"1"` 按开票日期、`"3"` 按税款所属期。
+- 多余字段（如 `type:""`）会触发服务端 protobuf 解析错误（`proto: syntax error`），最小 body 即可。
+
+发票行字段（实测，测试发票回读）：
+
+| 字段 | 含义 |
+|---|---|
+| `feature` | 1 销项 / 2 进项 / 3 费用 |
+| `number` / `code` / `electCode` | 发票号码 / 发票代码 / 数电发票号码（数电票只有 electCode） |
+| `date` | 开票日期 `YYYY-MM-DD` |
+| `type` / `cateGory` | 发票类型 id / 票种 id（0 未指定；26 数电专票、27 数电普票、29/30 数电纸质…） |
+| `status` | 1 正常 / 2 红冲 / 3 作废 / 4 异常 |
+| `customName` / `taxNo` | 对方单位名称 / 纳税人识别号（销项为购方、进项为销方） |
+| `addPhone` / `bankAcct` | 地址及电话 / 开户行及账号 |
+| `amount` / `taxAmount` / `totalAmount` | 不含税金额 / 税额 / 价税合计 |
+| `entry[]` | 明细：`name/spec/unit/qty/price/amount/taxRate/taxAmount/dtotalAmount` |
+| `voucherId` / `voucherNo` / `yearPeriod` | 关联凭证（yearPeriod>0 时为凭证所属期间 YYYYMM） |
+| `remark` / `batchRemark` / `source` / `originator` | 备注 / 批量备注 / 来源（1 手工录入…6 智能取票）/ 制单人 |
+
+客户端映射（`mapper.clean_invoices`）：`feature 1→OUT，2/3→IN`；票种 id→纷析云 `newCategory`
+（数电发票（…）→数电票（…））；`status 1/2/3→正常/全额红冲/作废`；数电号码优先作为发票号码；
+无号码行（无票收入等）跳过；凭证回链带 `yearPeriod + voucherNo`。
+
+## 5.4 出纳账户与日记账（已接入迁移）
+
+日记账页面是独立子应用（`/home/index.html#/cashier/journal`，iframe 加载），接口命名空间：`/jdy-fi/<acctId>/ca/v1/…`。
+
+### 出纳账户
+
+```http
+GET /ca/v1/cashier-account
+→ {"naturalCur":"人民币","rows":[{"id":"1","number":"001","name":"库存现金","type":1,
+    "currency":"RMB","bankNo":"","accountId":"<科目ID>","accountNumber":"1001","accountName":"库存现金",…}]}
+```
+
+- `type`：1 现金 / 2 银行 / 3 其他货币资金（微信/支付宝等，实测挂在 1002 下）。
+- `accountNumber` 为关联会计科目编码，`bankNo` 为银行卡号。
+
+### 日记账流水
+
+```http
+POST /ca/v1/journal-list
+{"page":1,"pageSize":100,"cashierAccountId":"2","periodFrom":202601,"periodTo":202612}
+→ {"records":89,"totalPage":1,"page":1,"rows":[{…}]}
+```
+
+- 账户参数名是 **`cashierAccountId`**（传 `accountId` 会被忽略、返回全部账户流水）。
+- `periodFrom`/`periodTo` 为 **YYYYMM**（与发票的 YYYYMMDD 不同）。
+- 响应含**期初合成行**：`id="0"` 的汇总行与每账户 `explanation="初始余额"`、`date="2000-01-01"` 的期初行，
+  期初行的 `balance` 即该账户期初余额；清洗时过滤合成行、期初余额单独提取。
+
+流水行字段（实测）：
+
+| 字段 | 含义 |
+|---|---|
+| `date` / `explanation` | 单据日期 / 摘要 |
+| `debit` / `credit` / `balance` | 借方（收入）/ 贷方（支出）/ 余额 |
+| `cashierAccountId` / `cashierAccountName` | 账户 id / 「编码_名称」（如 `002_银行存款`） |
+| `voucherId` / `voucherNo` | 关联凭证；voucherNo 格式 **`202609 记-16`**（期间 + 字号） |
+| `accountNumber` / `accountFullName` | 对方科目编码 / 全名（含辅助路径） |
+| `accountName` | 往来单位名称（对方科目辅助项名称，如客户/供应商名） |
+| `serialNum` / `billNo` / `billType` | 银行交易流水号 / 单据号 / 单据类型 |
+| `remark` / `originator` | 备注 / 制单人 |
+| `currencyName` / `rate` / `debitFor` / `creditFor` | 币别 / 汇率 / 原币借方 / 原币贷方 |
+| `customId`/`supplierId`/`empId`/`projectId`/`deptId`/`inventoryId`/`itemId` | 辅助核算项目 id（0 为未挂） |
+
+客户端映射（`mapper.clean_journals`）：账户按 `cashierAccountId` 反查编码/类型；
+`voucherNo` 拆期间 + 字号回链已导入凭证；`accountNumber→对方科目`、`accountName→对方户名`；
+借贷只写非零侧；`serialNum→银行流水号`（服务端唯一约束幂等）；外币流水带原币金额/汇率。
+辅助核算维度（往来单位等）暂不随流水展开（与期初辅助核算同口径，后续按需补）。
+
+---
+
 ## 6. 本仓库的 HTTP 服务（本地 `127.0.0.1:8765`）
 
 会话：登录成功下发 `HttpOnly` cookie `fxy_sid`；服务端内存按平台分槽保存适配器（精斗云槽含 `JdyClient` 全部 cookie / token）。
@@ -453,8 +539,13 @@ POST /fa/v1/card/list
 导入桥接（平台无关）：`POST /api/fxy/login` 授权纷析云账号后，`POST /api/import`
 `{"platform":"jdy","acctId","companyName","vatType","accountStandard","standardAuto"}`
 在客户端本地拉取+清洗，push 到纷析云 `/sync/jdy/push`。详见 [ARCHITECTURE.md](../ARCHITECTURE.md)。
-push 契约支持可选 `balances`（期初余额）与 `enableDate`（启用日期）；精斗云客户端取 finance/balance **启用前期初**随导入推送，
+push 契约支持可选 `balances`（期初余额）、`enableDate`（启用日期）、`invoices`（发票）、
+`cashierAccounts`（出纳账户）与 `journals`（日记账流水）；精斗云客户端取 finance/balance **启用前期初**随导入推送，
 启用日期取账套 `PERIOD`，凭证查询范围为 **PERIOD → 当前月份+3**（覆盖未结账期间凭证）。
+发票按开票日期（启用期间月初 → 截止月月末）、日记账按期间（PERIOD → 当前月份+3）拉取；
+发票/日记账为可选模块，来源账套未开通或接口异常时降级为空、不阻断凭证迁移。
+服务端落库：发票走 InvoiceImportService.batchSave（按发票号幂等）；日记账先查找/创建资金账户
+（类型+编码/名称匹配，关联科目与币别、期初余额种子）再建期初行、批量导入流水（余额链重算）。
 实测语义确认：有 24/694 张凭证历史的账套该接口仍返回建账录入值（全零），行内 `yearPeriod`=启用期间；
 `period` 参数被忽略、`showCur` 为币别开关。启用前期初 + 全量凭证重建不重复计算。
 `expand=false` 时父级行（detail=0）余额为聚合值且嵌套 `child` 末级行——清洗递归展开只取末级，
@@ -494,3 +585,7 @@ python3 -m fxy_bridge desktop                       # 桌面窗口（需 pywebvi
 3. 同一账号的 VIP 会话会被新的 `enter` 顶掉；不要用多个客户端会话同时操作同一个账套。
 4. `app-token` 与 `dbId` 必须匹配（`aid` 声明），跨账套直接调 `sys/v1/init` 会 `3001013000`。
 5. 凭证列表 `pageSize` 上限未测；本仓库用 50/页。
+6. 企业可能同时开通多个 `serviceType=17` 的服务（实测「京东华」与「云会计多账套plus」并存）：
+   `cloud_service()` 必须优先按服务名匹配云会计，否则误入其他产品导致 vip1-hz 账套接口 502。
+7. 发票/日记账迁移不含附件（发票 PDF/影像、流水回单图片）与辅助核算维度展开；
+   发票凭证回链按「期间+字号」匹配，来源未生成凭证的发票不带关联。

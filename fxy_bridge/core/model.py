@@ -18,6 +18,9 @@ class ImportPayload:
     vat_type: str = "SMALL_SCALE"
     account_standard: str = "SMALL_BUSINESS"
     enable_date: str | None = None  # 来源账套启用日期（ISO），服务端据此建账套启用期间
+    invoices: list[dict] = field(default_factory=list)          # 发票模块（可选）
+    cashier_accounts: list[dict] = field(default_factory=list)  # 出纳账户（可选，日记账依赖）
+    journals: list[dict] = field(default_factory=list)          # 日记账流水（可选）
 
     def to_push_body(self) -> dict:
         body = {
@@ -30,4 +33,10 @@ class ImportPayload:
         }
         if self.enable_date:
             body["enableDate"] = self.enable_date
+        if self.invoices:
+            body["invoices"] = self.invoices
+        if self.cashier_accounts:
+            body["cashierAccounts"] = self.cashier_accounts
+        if self.journals:
+            body["journals"] = self.journals
         return body

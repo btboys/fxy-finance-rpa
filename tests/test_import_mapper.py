@@ -2,7 +2,15 @@
 import unittest
 
 from fxy_bridge.core.standard import detect_standard, infer_encoding
-from fxy_bridge.platforms.jdy.mapper import clean_balances, clean_subjects, clean_vouchers
+from fxy_bridge.platforms.jdy.mapper import (
+    clean_balances,
+    clean_cashier_accounts,
+    clean_invoices,
+    clean_journals,
+    clean_subjects,
+    clean_vouchers,
+    load_all_journals,
+)
 
 ACCOUNT_ROW = {
     "id": "134007241749910", "number": "1001", "name": "库存现金", "level": 1,
@@ -159,6 +167,143 @@ class ImportMapperTest(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0]["code"], "100201")  # 父级聚合值不导入，服务端按末级汇总
         self.assertEqual(out[0]["beginBalance"], 25.97)
+
+
+class ModuleMapperTest(unittest.TestCase):
+    """发票 / 出纳账户 / 日记账清洗（样例取自真实账套实测返回）。"""
+
+    def test_发票清洗_销项纸质专票(self):
+        row = {"feature": 1, "number": "88880001", "code": "044032000110", "electCode": "",
+               "date": "2026-01-15", "type": 1, "cateGory": 0, "status": 1,
+               "customName": "迁移测试客户有限公司", "taxNo": "91350100MA34TEST0X",
+               "amount": "1000", "taxAmount": "130", "totalAmount": "1130",
+               "remark": "测试", "voucherNo": "记-16", "yearPeriod": 202601,
+               "addPhone": "福州市 0591-88888888", "bankAcct": "工行 6222000000000000",
+               "entry": [{"name": "迁移测试商品", "spec": "A型", "unit": "个", "qty": "1",
+                          "price": "1000", "amount": "1000", "taxRate": "13", "taxAmount": "130"}]}
+        out = clean_invoices([row])
+        self.assertEqual(len(out), 1)
+        vo = out[0]
+        self.assertEqual(vo["type"], "OUT")
+        self.assertEqual(vo["newCategory"], "增值税专用发票")
+        self.assertEqual(vo["state"], "正常")
+        self.assertEqual(vo["invoiceNumber"], "88880001")
+        self.assertEqual(vo["invoiceCode"], "044032000110")
+        self.assertEqual(vo["taxAmountExcluded"], 1000.0)
+        self.assertEqual(vo["amount"], 1130.0)
+        self.assertEqual(vo["voucherPeriod"], "202601")
+        self.assertEqual(vo["voucherNo"], "记-16")
+        self.assertEqual(vo["address"], "福州市 0591-88888888")
+        self.assertEqual(vo["account"], "工行 6222000000000000")
+        self.assertEqual(vo["items"][0]["goodsName"], "迁移测试商品")
+        self.assertEqual(vo["items"][0]["specification"], "A型")
+        self.assertEqual(vo["items"][0]["taxRate"], 13.0)
+
+    def test_发票清洗_数电票号码优先与票种归一(self):
+        row = {"feature": 2, "number": "", "electCode": "25437000000289334121",
+               "date": "2026-02-01", "type": 0, "cateGory": 26, "status": 1,
+               "customName": "供应商", "amount": "100", "taxAmount": "13", "totalAmount": "113"}
+        out = clean_invoices([row])
+        self.assertEqual(out[0]["type"], "IN")
+        self.assertEqual(out[0]["invoiceNumber"], "25437000000289334121")
+        self.assertEqual(out[0]["newCategory"], "数电票（增值税专用发票）")
+        self.assertNotIn("invoiceCode", out[0])
+
+    def test_发票清洗_红冲作废状态与无号码跳过(self):
+        red = {"feature": 1, "number": "88880002", "date": "2026-01-20", "status": 2,
+               "amount": "-1000", "taxAmount": "-130", "totalAmount": "-1130"}
+        void = {"feature": 1, "number": "88880003", "date": "2026-01-20", "status": 3,
+                "amount": "100", "taxAmount": "13", "totalAmount": "113"}
+        no_number = {"feature": 1, "number": "", "electCode": "", "date": "2026-01-20",
+                     "type": 12, "amount": "100", "taxAmount": "0", "totalAmount": "100"}
+        out = clean_invoices([red, void, no_number])
+        self.assertEqual(len(out), 2)
+        self.assertEqual(out[0]["state"], "全额红冲")
+        self.assertEqual(out[1]["state"], "作废")
+
+    def test_发票清洗_凭证字号带期间前缀(self):
+        # 实测：发票 voucherNo 与日记账同格式「202611 记-1」，期间前缀必须拆掉再回链
+        row = {"feature": 2, "electCode": "26352000002785939726", "date": "2026-11-05",
+               "status": 1, "amount": "100", "taxAmount": "13", "totalAmount": "113",
+               "voucherNo": "202611 记-1", "yearPeriod": 202611}
+        out = clean_invoices([row])
+        self.assertEqual(out[0]["voucherPeriod"], "202611")
+        self.assertEqual(out[0]["voucherNo"], "记-1")
+
+    def test_出纳账户清洗_类型与期初(self):
+        rows = [{"id": "1", "number": "001", "name": "库存现金", "type": 1,
+                 "currency": "RMB", "bankNo": "", "accountNumber": "1001"},
+                {"id": "2", "number": "002", "name": "基本户（工行2776）", "type": 2,
+                 "currency": "RMB", "bankNo": "6222000000002776", "accountNumber": "100201"},
+                {"id": "3", "number": "003", "name": "微信账户", "type": 3,
+                 "currency": "RMB", "bankNo": "", "accountNumber": "1002"}]
+        out = clean_cashier_accounts(rows, {"1": 500.0, "2": 1234.56})
+        self.assertEqual(out[0]["type"], "现金")
+        self.assertEqual(out[0]["beginBalance"], 500.0)
+        self.assertEqual(out[0]["subjectCode"], "1001")
+        self.assertEqual(out[1]["type"], "银行存款")
+        self.assertEqual(out[1]["cardNumber"], "6222000000002776")
+        self.assertEqual(out[1]["beginBalance"], 1234.56)
+        self.assertEqual(out[2]["type"], "银行存款")  # 其他货币资金归银行存款
+        self.assertEqual(out[2]["beginBalance"], 0.0)
+
+    def test_日记账清洗_凭证回链与对方科目(self):
+        accounts = [{"id": "2", "number": "002", "name": "银行存款", "type": 2}]
+        rows = [{"id": "10000000002", "cashierAccountId": "2", "date": "2026-09-07",
+                 "explanation": "电子汇入", "debit": "40460", "credit": "0", "balance": "40460",
+                 "voucherNo": "202609 记-16", "accountNumber": "1122001",
+                 "accountFullName": "应收账款_运输费", "accountName": "福州众信新型建材有限公司",
+                 "serialNum": "3044-350002006GRDODHU8IU", "remark": "运输款",
+                 "rate": "1", "currencyName": "人民币", "debitFor": "40460", "creditFor": "0"}]
+        out = clean_journals(rows, accounts)
+        self.assertEqual(len(out), 1)
+        vo = out[0]
+        self.assertEqual(vo["accountCode"], "002")
+        self.assertEqual(vo["accountType"], "银行存款")
+        self.assertEqual(vo["billDate"], "2026-09-07")
+        self.assertEqual(vo["digest"], "电子汇入")
+        self.assertEqual(vo["debit"], 40460.0)
+        self.assertNotIn("credit", vo)
+        self.assertEqual(vo["voucherPeriod"], "202609")
+        self.assertEqual(vo["voucherNo"], "记-16")
+        self.assertEqual(vo["oppositeSubjectCode"], "1122001")
+        self.assertEqual(vo["oppositeAccountName"], "福州众信新型建材有限公司")
+        self.assertEqual(vo["bankSerialNumber"], "3044-350002006GRDODHU8IU")
+        self.assertEqual(vo["remark"], "运输款")
+        self.assertNotIn("originalAmount", vo)  # 本位币流水不写原币/汇率
+
+    def test_日记账清洗_外币与零额跳过(self):
+        accounts = [{"id": "2", "number": "002", "name": "银行存款", "type": 2}]
+        fx = {"cashierAccountId": "2", "date": "2026-09-08", "explanation": "付汇",
+              "debit": "0", "credit": "7000", "rate": "7", "currencyName": "美元",
+              "debitFor": "0", "creditFor": "1000", "voucherNo": " ", "accountName": " "}
+        zero = {"cashierAccountId": "2", "date": "2026-09-09", "explanation": "空行",
+                "debit": "0", "credit": "0"}
+        orphan = {"cashierAccountId": "9", "date": "2026-09-09", "explanation": "未知账户",
+                  "debit": "1", "credit": "0"}
+        out = clean_journals([fx, zero, orphan], accounts)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["credit"], 7000.0)
+        self.assertEqual(out[0]["originalAmount"], 1000.0)
+        self.assertEqual(out[0]["exchangeRate"], 7.0)
+        self.assertNotIn("oppositeAccountName", out[0])
+        self.assertNotIn("voucherNo", out[0])
+
+    def test_日记账拉取_过滤期初合成行(self):
+        class FakeClient:
+            def journals(self, account_id, from_period, to_period, page=1, page_size=100):
+                return {"rows": [
+                    {"id": "0", "cashierAccountId": "0", "date": "", "explanation": "初始余额",
+                     "type": "初始余额", "balance": "0"},
+                    {"id": "100", "cashierAccountId": "2", "date": "2000-01-01",
+                     "explanation": "初始余额", "balance": "888.88", "debit": "0", "credit": "0"},
+                    {"id": "101", "cashierAccountId": "2", "date": "2026-09-07",
+                     "explanation": "电子汇入", "debit": "100", "credit": "0"},
+                ], "totalPage": 1}
+        rows, begin = load_all_journals(FakeClient(), [{"id": "2"}], "202601", "202612")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id"], "101")
+        self.assertEqual(begin, {"2": 888.88})
 
 
 if __name__ == "__main__":

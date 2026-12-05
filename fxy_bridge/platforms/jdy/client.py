@@ -381,7 +381,17 @@ class JdyClient:
         return data
 
     def cloud_service(self) -> dict | None:
+        """当前企业的云会计服务项。
+
+        优先按服务名匹配（云会计/云财贸/云进销存）：企业可能同时开通其他产品
+        （如「京东华」，serviceType 同为 17），按 JSON 泛匹配会误选导致进入错误产品、
+        vip1-hz 账套接口 502。服务名未命中时才回退旧的泛匹配。
+        """
         items = (self.services(page_size=50) or {}).get("itemList") or []
+        name_hints = ("云会计", "云财贸", "云进销存")
+        for item in items:
+            if any(h in str(item.get("serviceName") or "") for h in name_hints):
+                return item
         hints = ("云会计", "云进销存", "云财贸", "精斗云")
         for item in items:
             if any(h in json.dumps(item, ensure_ascii=False) for h in hints) or item.get("serviceType") == 17:
@@ -557,6 +567,64 @@ class JdyClient:
         """固定资产类别：GET /fa/v1/type。"""
         data = self.fi("GET", "/fa/v1/type")
         return (data or {}).get("rows") or []
+
+    def invoices(
+        self,
+        feature: int,
+        from_date: int | str,
+        to_date: int | str,
+        page: int = 1,
+        page_size: int = 100,
+        **filters: Any,
+    ) -> dict:
+        """发票列表：POST /vat/v1/invoice-list（需已 open_account）。
+
+        feature：1=销项 2=进项 3=费用；from_date/to_date 为 YYYYMMDD（开票日期范围，
+        periodType=1 按开票日期查询）。响应 rows/records/totalPage 与凭证列表同构。
+        """
+        body: dict[str, Any] = {
+            "page": page,
+            "pageSize": page_size,
+            "periodFrom": int(from_date),
+            "periodTo": int(to_date),
+            "periodType": "1",
+            "feature": feature,
+        }
+        body.update({k: v for k, v in filters.items() if v is not None})
+        return self.fi("POST", "/vat/v1/invoice-list", body) or {}
+
+    def cashier_accounts(self) -> list:
+        """出纳账户：GET /ca/v1/cashier-account。
+
+        行含 id/number/name/type（1现金 2银行 3其他货币资金）/currency/bankNo/
+        accountId（关联科目 ID）/accountNumber（关联科目编码）等。
+        """
+        data = self.fi("GET", "/ca/v1/cashier-account")
+        return (data or {}).get("rows") or []
+
+    def journals(
+        self,
+        account_id: int | str,
+        from_period: int | str,
+        to_period: int | str,
+        page: int = 1,
+        page_size: int = 100,
+        **filters: Any,
+    ) -> dict:
+        """日记账流水：POST /ca/v1/journal-list（需已 open_account）。
+
+        account_id 为出纳账户 id（参数名 cashierAccountId）；from_period/to_period 为 YYYYMM。
+        响应含期初合成行（id=0 / explanation=初始余额），由调用方过滤。
+        """
+        body: dict[str, Any] = {
+            "page": page,
+            "pageSize": page_size,
+            "cashierAccountId": str(account_id),
+            "periodFrom": int(from_period),
+            "periodTo": int(to_period),
+        }
+        body.update({k: v for k, v in filters.items() if v is not None})
+        return self.fi("POST", "/ca/v1/journal-list", body) or {}
 
     def asset_cards(self, period: int | str, page: int = 1, rows: int = 50, **filters: Any) -> dict:
         """固定资产卡片：POST /fa/v1/card/list（period = 查询期间，如 202412）。"""

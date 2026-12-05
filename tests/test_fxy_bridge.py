@@ -32,6 +32,23 @@ JDY_VOUCHER_ROW = {"voucherNo": "记-1", "date": "2025-01-31", "explanation": "�
                    "userName": "柯清华", "checkName": "",
                    "entries": [{"accountName": "1001 库存现金", "dc": 1, "amount": "100.00"},
                                {"accountName": "6001 主营业务收入", "dc": 2, "amount": "100.00"}]}
+JDY_INVOICE_ROW = {"feature": 1, "number": "88880001", "code": "044032000110", "electCode": "",
+                   "date": "2025-01-15", "type": 1, "cateGory": 0, "status": 1,
+                   "customName": "测试客户有限公司", "taxNo": "91350100MA34TEST0X",
+                   "amount": "1000", "taxAmount": "130", "totalAmount": "1130",
+                   "remark": "测试发票", "voucherNo": "记-1", "yearPeriod": 202501,
+                   "entry": [{"name": "测试商品", "spec": "", "unit": "个", "qty": "1",
+                              "price": "1000", "amount": "1000", "taxRate": "13", "taxAmount": "130"}]}
+JDY_CASHIER_ACCOUNT_ROW = {"id": "1", "number": "001", "name": "库存现金", "type": 1,
+                           "currency": "RMB", "bankNo": "", "accountNumber": "1001"}
+JDY_JOURNAL_INIT_ROW = {"id": "100", "cashierAccountId": "1", "date": "2000-01-01",
+                        "explanation": "初始余额", "type": "", "balance": "500",
+                        "debit": "0", "credit": "0"}
+JDY_JOURNAL_ROW = {"id": "101", "cashierAccountId": "1", "date": "2025-01-31",
+                   "explanation": "销售商品", "debit": "100", "credit": "0", "balance": "600",
+                   "voucherNo": "202501 记-1", "accountNumber": "6001",
+                   "accountFullName": "主营业务收入", "accountName": "测试客户有限公司",
+                   "serialNum": "", "remark": "", "rate": "1", "currencyName": "人民币"}
 
 
 CORPS = [
@@ -105,6 +122,17 @@ class FakeJdyClient:
         return [{"number": "1001", "name": "库存现金", "dcType": "借", "itemId": "0",
                  "beginBalance": "500", "beginBalanceFor": "500", "beginQty": "0", "cur": "RMB",
                  "ytdDebit": "0", "ytdCredit": "0", "ytdBeginBalance": "500"}]
+
+    def invoices(self, feature, from_date, to_date, page=1, page_size=100):
+        if feature == 1:
+            return {"rows": [JDY_INVOICE_ROW], "totalPage": 1}
+        return {"rows": [], "totalPage": 1}
+
+    def cashier_accounts(self):
+        return [JDY_CASHIER_ACCOUNT_ROW]
+
+    def journals(self, account_id, from_period, to_period, page=1, page_size=100):
+        return {"rows": [JDY_JOURNAL_INIT_ROW, JDY_JOURNAL_ROW], "totalPage": 1}
 
 
 class FakeJdyAdapter(JdyAdapter):
@@ -240,6 +268,22 @@ class FxyBridgeTest(unittest.TestCase):
         self.assertEqual(len(pushed["balances"]), 1)
         self.assertEqual(pushed["balances"][0]["beginBalance"], 500.0)
         self.assertEqual(pushed["enableDate"], "2025-01-01")
+        # 发票 / 出纳账户 / 日记账模块随凭证一并推送
+        self.assertEqual(r.json()["invoices"], 1)
+        self.assertEqual(r.json()["journals"], 1)
+        self.assertEqual(pushed["invoices"][0]["type"], "OUT")
+        self.assertEqual(pushed["invoices"][0]["invoiceNumber"], "88880001")
+        self.assertEqual(pushed["invoices"][0]["newCategory"], "增值税专用发票")
+        self.assertEqual(pushed["invoices"][0]["voucherPeriod"], "202501")
+        self.assertEqual(pushed["invoices"][0]["items"][0]["goodsName"], "测试商品")
+        self.assertEqual(pushed["cashierAccounts"][0]["code"], "001")
+        self.assertEqual(pushed["cashierAccounts"][0]["beginBalance"], 500.0)
+        self.assertEqual(pushed["cashierAccounts"][0]["subjectCode"], "1001")
+        self.assertEqual(pushed["journals"][0]["accountCode"], "001")
+        self.assertEqual(pushed["journals"][0]["debit"], 100.0)
+        self.assertEqual(pushed["journals"][0]["voucherNo"], "记-1")
+        self.assertEqual(pushed["journals"][0]["voucherPeriod"], "202501")
+        self.assertEqual(pushed["journals"][0]["oppositeSubjectCode"], "6001")
 
         # 5. 解除授权后导入拒绝
         s.post(base + "/api/fxy/logout")

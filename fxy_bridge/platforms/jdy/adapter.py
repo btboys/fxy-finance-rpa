@@ -5,6 +5,7 @@ session 模式：HTTP 复刻登录 -> 账套列表 -> 本地拉取原始数据 -
 
 from __future__ import annotations
 
+import calendar
 import datetime
 import json
 import os
@@ -17,7 +18,17 @@ from ...core.model import ImportPayload
 from ...core.standard import detect_standard
 from ..base import LoginField, PlatformAdapter, PlatformMeta
 from .client import JdyClient
-from .mapper import clean_balances, clean_subjects, clean_vouchers, load_all_vouchers
+from .mapper import (
+    clean_balances,
+    clean_cashier_accounts,
+    clean_invoices,
+    clean_journals,
+    clean_subjects,
+    clean_vouchers,
+    load_all_invoices,
+    load_all_journals,
+    load_all_vouchers,
+)
 
 
 def _rows(data: Any) -> list:
@@ -305,6 +316,7 @@ class JdyAdapter(PlatformAdapter):
         """拉取与清洗前置数据全部在客户端本地执行，服务端只接收清洗后数据。
 
         凭证查询范围：账套启用期间（PERIOD）→ 当前月份+3（覆盖未结账的未来期间凭证）。
+        发票/日记账为可选模块：来源账套未开通或接口异常时降级为空，不阻断凭证迁移。
         """
         self.client.open_account(str(acct_id))
         self._save_cookies(force=False)
@@ -315,7 +327,7 @@ class JdyAdapter(PlatformAdapter):
         to_period = f"{end_year}{end_month0 + 1:02d}"
         from_period = str(info.get("PERIOD") or "").strip() or "200001"
         init = getattr(self.client, "init_data", None)
-        return {
+        ledger = {
             "info": info,
             "init": init if isinstance(init, dict) else {},
             "to_period": to_period,
@@ -326,6 +338,33 @@ class JdyAdapter(PlatformAdapter):
             "balances": self.client.finance_balances(),
             "start_period": str(info.get("PERIOD") or "") or None,
         }
+        ledger.update(self._fetch_optional_modules(from_period, to_period))
+        return ledger
+
+    def _fetch_optional_modules(self, from_period: str, to_period: str) -> dict:
+        """发票 / 出纳账户 / 日记账（可选模块，失败降级为空并保留原因）。"""
+        out: dict = {"invoices": [], "cashier_accounts": [], "journals": [], "journal_begin": {}}
+        # 发票按开票日期（YYYYMMDD）查询：启用期间月初 → 查询截止月月末
+        inv_from = from_period + "01"
+        inv_to = to_period + f"{calendar.monthrange(int(to_period[:4]), int(to_period[4:6]))[1]:02d}"
+        try:
+            out["invoices"] = load_all_invoices(self.client, inv_from, inv_to)
+        except SessionError:
+            raise
+        except BridgeError as e:
+            out["invoices_error"] = str(e)
+        try:
+            accounts = self.client.cashier_accounts()
+            rows, begin = load_all_journals(self.client, accounts, from_period, to_period)
+            out["cashier_accounts"] = accounts
+            out["journals"] = rows
+            out["journal_begin"] = begin
+        except SessionError:
+            raise
+        except BridgeError as e:
+            # 日记账拉取失败时账户一并丢弃：只建账户不导流水会在目标账套留下空账户
+            out["journals_error"] = str(e)
+        return out
 
     def build_payload(self, ledger: dict, opts: dict) -> ImportPayload:
         accounts = ledger.get("accounts") or []
@@ -354,6 +393,11 @@ class JdyAdapter(PlatformAdapter):
             vat_type=opts.get("vatType") or "SMALL_SCALE",
             account_standard=standard,
             enable_date=enable_date,
+            invoices=clean_invoices(ledger.get("invoices") or []),
+            cashier_accounts=clean_cashier_accounts(
+                ledger.get("cashier_accounts") or [], ledger.get("journal_begin") or {}
+            ),
+            journals=clean_journals(ledger.get("journals") or [], ledger.get("cashier_accounts") or []),
         )
 
     # ---------- 透传调试 ----------
