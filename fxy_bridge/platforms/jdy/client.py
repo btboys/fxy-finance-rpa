@@ -627,7 +627,11 @@ class JdyClient:
         return self.fi("POST", "/ca/v1/journal-list", body) or {}
 
     def asset_cards(self, period: int | str, page: int = 1, rows: int = 50, **filters: Any) -> dict:
-        """固定资产卡片：POST /fa/v1/card/list（period = 查询期间，如 202412）。"""
+        """固定资产卡片：POST /fa/v1/card/list（period = 查询期间，如 202412）。
+
+        实测口径：行内 usagePeriods/deprService 为查询期间**期初**状态（已折旧至 period-1），
+        deprServiceEnd/netValEnd 为期末状态；卡片按 addPeriod（录入期间）过滤。
+        """
         body: dict[str, Any] = {
             "addPeriodBefore": period,
             "page": page,
@@ -641,6 +645,14 @@ class JdyClient:
         }
         body.update({k: v for k, v in filters.items() if v is not None})
         return self.fi("POST", "/fa/v1/card/list", body) or {}
+
+    def aux_departments(self, page_size: int = 500) -> list:
+        """辅助核算部门档案：GET /gl/v1/item/page?itemClassId=6。
+
+        资产卡片 deptIds 引用的是辅助核算部门（非基础资料 /bs/v1/dept），行含 id/number/name。
+        """
+        data = self.fi("GET", "/gl/v1/item/page", params={"page": 1, "rows": page_size, "itemClassId": 6})
+        return (data or {}).get("rows") or []
 
     def account_info(self) -> dict:
         """账套基本信息：GET /basedata/initParams?m=getSystemParams（需已 open_account）。"""

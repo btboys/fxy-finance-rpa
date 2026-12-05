@@ -49,6 +49,17 @@ JDY_JOURNAL_ROW = {"id": "101", "cashierAccountId": "1", "date": "2025-01-31",
                    "voucherNo": "202501 记-1", "accountNumber": "6001",
                    "accountFullName": "主营业务收入", "accountName": "测试客户有限公司",
                    "serialNum": "", "remark": "", "rate": "1", "currencyName": "人民币"}
+JDY_ASSET_TYPE_ROW = {"id": "t1", "number": "001", "name": "房屋、建筑物", "deprMethod": 100,
+                      "usageYear": 20, "salvageRate": "0.05", "faAcctId": "1", "deprAcctId": "1"}
+JDY_DEPT_ROW = {"id": "d1", "number": "06", "name": "生产部"}
+JDY_ASSET_CARD_ROW = {"card": {"number": "01", "name": "厂房", "typeId": "t1",
+                               "beginDate": "2021-05-01", "state": 1, "deprMethod": 100,
+                               "lifePeriods": 240, "usagePeriods": 42, "orgVal": "580000",
+                               "orgCredit": "0", "deprService": "96425", "perDepreciation": "2295.83",
+                               "salvageRate": "0.05", "faAcctId": "1", "deprAcctId": "1",
+                               "feeAcctId": "1", "faCleanAccountId": "0", "taxAccountId": "0",
+                               "deptIds": ["d1"], "remark": "", "addPeriod": 202501},
+                      "typeName": "房屋、建筑物", "departmentName": "生产部"}
 
 
 CORPS = [
@@ -133,6 +144,15 @@ class FakeJdyClient:
 
     def journals(self, account_id, from_period, to_period, page=1, page_size=100):
         return {"rows": [JDY_JOURNAL_INIT_ROW, JDY_JOURNAL_ROW], "totalPage": 1}
+
+    def asset_types(self):
+        return [JDY_ASSET_TYPE_ROW]
+
+    def asset_cards(self, period, page=1, rows=50):
+        return {"rows": [JDY_ASSET_CARD_ROW], "totalPage": 1}
+
+    def aux_departments(self, page_size=500):
+        return [JDY_DEPT_ROW]
 
 
 class FakeJdyAdapter(JdyAdapter):
@@ -284,6 +304,23 @@ class FxyBridgeTest(unittest.TestCase):
         self.assertEqual(pushed["journals"][0]["voucherNo"], "记-1")
         self.assertEqual(pushed["journals"][0]["voucherPeriod"], "202501")
         self.assertEqual(pushed["journals"][0]["oppositeSubjectCode"], "6001")
+        # 资产类别 + 卡片随导入推送（录入期间 = 账套当前会计期间）
+        self.assertEqual(r.json()["assets"], 1)
+        self.assertEqual(pushed["assetTypes"][0]["code"], "001")
+        self.assertEqual(pushed["assetTypes"][0]["useMonth"], 240)
+        self.assertEqual(pushed["assetTypes"][0]["residualRate"], 5.0)
+        self.assertEqual(pushed["assetTypes"][0]["assetSubjectCode"], "1001")
+        asset = pushed["assets"][0]
+        self.assertEqual(asset["code"], "01")
+        self.assertEqual(asset["assetsType"], "001")
+        self.assertEqual(asset["entryDate"], "2025-01-01")
+        self.assertEqual(asset["useMonth"], 42)
+        self.assertEqual(asset["expectUseMonth"], 240)
+        self.assertEqual(asset["originalValue"], 580000.0)
+        self.assertEqual(asset["totalDepreciation"], 96425.0)
+        self.assertEqual(asset["residualRate"], 0.05)
+        self.assertEqual(asset["deptCode"], "06")
+        self.assertIs(asset["isPeriod"], True)
 
         # 5. 解除授权后导入拒绝
         s.post(base + "/api/fxy/logout")

@@ -45,6 +45,7 @@ function StatusCell({ st, onFailDetail }) {
     const extra = [
       st.invoices ? `发票 ${st.invoices}` : null,
       st.journals ? `日记账 ${st.journals}` : null,
+      st.assets ? `资产 ${st.assets}` : null,
     ].filter(Boolean).join(" · ");
     return (
       <span title={extra ? `已迁移：${extra}` : undefined}>
@@ -448,7 +449,7 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
         if (d && d.standard) setRowStd((s) => ({ ...s, [a.acctId]: d.standard }));
         if (d && d.balanceWarning) message.warning(d.balanceWarning, 8);
         done += 1;
-        setStatus((s) => ({ ...s, [a.acctId]: { state: "ok", invoices: (d && d.invoices) || 0, journals: (d && d.journals) || 0 } }));
+        setStatus((s) => ({ ...s, [a.acctId]: { state: "ok", invoices: (d && d.invoices) || 0, journals: (d && d.journals) || 0, assets: (d && d.assets) || 0 } }));
         // 已导入标记同步进列表：工具栏计数、名称旁 tag、勾选状态即时更新（不必等重新加载）
         setAccounts((list) => list.map((x) => (x.acctId === a.acctId ? { ...x, imported: true } : x)));
         setSelected((ids) => ids.filter((id) => id !== a.acctId));

@@ -499,3 +499,145 @@ def clean_journals(rows: list[dict], accounts: list[dict]) -> list[dict]:
                 vo["exchangeRate"] = rate
         out.append(vo)
     return out
+
+
+# ---------------------------------------------------------------------------
+# 资产模块（/fa/v1/type、/fa/v1/card/list）
+# ---------------------------------------------------------------------------
+
+def clean_asset_types(types: list[dict], subject_number_by_id: dict) -> list[dict]:
+    """精斗云资产类别 -> 导入资产类别字段（服务端 AssetTypeJdyImportVo）。
+
+    折旧方法：精斗云云会计仅平均年限法（deprMethod=100）；科目 id 反查编码回链已导入科目。
+    """
+    out = []
+    for row in types:
+        code = str(row.get("number") or "").strip()
+        name = str(row.get("name") or "").strip()
+        if not code or not name:
+            continue
+        vo = {
+            "code": code,
+            "name": name,
+            "depreciationMethod": "平均年限法",
+            "residualRate": _num(row.get("salvageRate")) * 100,
+        }
+        years = _number(row.get("usageYear"))
+        if years:
+            vo["useMonth"] = int(years * 12)
+        fa = subject_number_by_id.get(str(row.get("faAcctId") or ""))
+        if fa:
+            vo["assetSubjectCode"] = fa
+        depr = subject_number_by_id.get(str(row.get("deprAcctId") or ""))
+        if depr:
+            vo["depreciationSubjectCode"] = depr
+        out.append(vo)
+    return out
+
+
+def load_all_assets(client, period: str, page_size: int = 50) -> list[dict]:
+    """翻页拉取全量资产卡片（period = 查询期间 YYYYMM，客户端本地执行）。"""
+    all_rows, page, total_page = [], 1, 1
+    while page <= total_page:
+        data = client.asset_cards(period, page=page, rows=page_size) or {}
+        rows = data.get("rows") or []
+        all_rows.extend(rows)
+        total_page = max(total_page, int(data.get("totalPage") or 1))
+        if not rows and page >= total_page:
+            break
+        page += 1
+    return all_rows
+
+
+def _asset_year_depreciation(begin_date: str, entry_period: str, use_month: int, per_depreciation: float) -> float:
+    """本年累计折旧 = 录入年度内（录入期间之前）已折旧月份 × 月折旧额。
+
+    实测与卡片 ytdDepreciation 非零值完全吻合（该字段部分卡片未回填，统一按公式计算）。
+    """
+    ey, em = int(entry_period[:4]), int(entry_period[4:6])
+    by, bm = int(begin_date[:4]), int(begin_date[5:7])
+    if by < ey:
+        months = min(use_month, em - 1)
+    elif by == ey:
+        months = min(use_month, max(0, em - bm))
+    else:
+        months = 0
+    return round(per_depreciation * max(0, months), 2)
+
+
+def clean_assets(rows: list[dict], types: list[dict], depts: list[dict],
+                 subject_number_by_id: dict, entry_period: str) -> list[dict]:
+    """精斗云资产卡片行 -> 导入资产卡片字段（服务端复用 AssetsImportVo，英文键）。
+
+    迁移口径：录入期间 = 账套当前会计期间（CURPERIOD）月初，期初已折旧月份/累计折旧取
+    查询期间期初值（usagePeriods/deprService），之后由纷析云按月续提，不重不漏。
+    残值率按小数推送（服务端 setter 归一为百分数）；仅迁使用中（state=1）卡片。
+    """
+    if not entry_period or len(entry_period) != 6:
+        return []
+    type_by_id = {str(t.get("id")): t for t in types}
+    dept_by_id = {str(d.get("id")): d for d in depts}
+    entry_date = f"{entry_period[:4]}-{entry_period[4:6]}-01"
+    ey, em = int(entry_period[:4]), int(entry_period[4:6])
+    out = []
+    for row in rows:
+        card = row.get("card") or {}
+        if str(card.get("state")) != "1":
+            continue
+        code = str(card.get("number") or "").strip()
+        name = str(card.get("name") or "").strip()
+        begin = str(card.get("beginDate") or "").strip()
+        asset_type = type_by_id.get(str(card.get("typeId") or ""))
+        if not (code and name and begin and asset_type):
+            continue
+        fa = subject_number_by_id.get(str(card.get("faAcctId") or ""))
+        depr = subject_number_by_id.get(str(card.get("deprAcctId") or ""))
+        if not fa or not depr:
+            continue
+        use_month = int(_num(card.get("usagePeriods")))
+        life = int(_num(card.get("lifePeriods")))
+        total_depr = _num(card.get("deprService"))
+        # 服务端校验：已折旧月份与累计折旧须同时为 0 或同时非 0
+        if (use_month > 0) != (total_depr > 0):
+            continue
+        if use_month > life:
+            continue
+        vo = {
+            "code": code,
+            "name": name,
+            "assetsType": str(asset_type.get("number") or "").strip(),
+            "startDate": begin,
+            "entryDate": entry_date,
+            "depreciationMethod": "平均年限法",
+            "addTypeVal": "购入",
+            "statusVal": "正常",
+            "assetsSubjectCode": fa,
+            "totalDepreciationSubjectCode": depr,
+            "originalValue": _num(card.get("orgVal")) - _num(card.get("orgCredit")),
+            "useMonth": use_month,
+            "expectUseMonth": life,
+            "residualRate": _num(card.get("salvageRate")),
+            "totalDepreciation": total_depr,
+            "yearTotalDepreciation": _asset_year_depreciation(begin, entry_period, use_month, _num(card.get("perDepreciation"))),
+            "isPeriod": (int(begin[:4]), int(begin[5:7])) < (ey, em),
+        }
+        fee = subject_number_by_id.get(str(card.get("feeAcctId") or ""))
+        if fee:
+            vo["depreciationExpenseSubjectCode"] = fee
+        clean = subject_number_by_id.get(str(card.get("faCleanAccountId") or ""))
+        if clean:
+            vo["assetsCleanSubjectCode"] = clean
+        tax = subject_number_by_id.get(str(card.get("taxAccountId") or ""))
+        if tax:
+            vo["taxSubjectCode"] = tax
+        dept_ids = card.get("deptIds") or []
+        dept = dept_by_id.get(str(dept_ids[0])) if dept_ids else None
+        if dept is None:
+            continue
+        vo["deptCode"] = str(dept.get("number") or "").strip()
+        vo["dept"] = str(dept.get("name") or "").strip()
+        remark = str(card.get("remark") or "").strip()
+        if remark:
+            vo["remark"] = remark
+        out.append(vo)
+    return out

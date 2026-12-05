@@ -538,6 +538,7 @@ def _import(h) -> None:
         "vouchers": len(payload.vouchers),
         "invoices": len(payload.invoices),
         "journals": len(payload.journals),
+        "assets": len(payload.assets),
         "standard": payload.account_standard,
         **_balance_warning(payload),
     })

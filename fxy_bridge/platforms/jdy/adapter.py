@@ -19,12 +19,15 @@ from ...core.standard import detect_standard
 from ..base import LoginField, PlatformAdapter, PlatformMeta
 from .client import JdyClient
 from .mapper import (
+    clean_asset_types,
+    clean_assets,
     clean_balances,
     clean_cashier_accounts,
     clean_invoices,
     clean_journals,
     clean_subjects,
     clean_vouchers,
+    load_all_assets,
     load_all_invoices,
     load_all_journals,
     load_all_vouchers,
@@ -327,23 +330,28 @@ class JdyAdapter(PlatformAdapter):
         to_period = f"{end_year}{end_month0 + 1:02d}"
         from_period = str(info.get("PERIOD") or "").strip() or "200001"
         init = getattr(self.client, "init_data", None)
+        accounts = _rows(self.client.fi("GET", "/bs/v1/account/list", params={"expand": "true"}))
         ledger = {
             "info": info,
             "init": init if isinstance(init, dict) else {},
             "to_period": to_period,
-            "accounts": _rows(self.client.fi("GET", "/bs/v1/account/list", params={"expand": "true"})),
+            "accounts": accounts,
             "aux_classes": _rows(self.client.fi("GET", "/gl/v1/itemClass")),
             "acct_classes": _rows(self.client.fi("GET", "/bs/v1/account-class")),
             "vouchers": load_all_vouchers(self.client, to_period, from_period=from_period),
             "balances": self.client.finance_balances(),
             "start_period": str(info.get("PERIOD") or "") or None,
         }
-        ledger.update(self._fetch_optional_modules(from_period, to_period))
+        cur_period = str(info.get("CURPERIOD") or "").strip()
+        ledger.update(self._fetch_optional_modules(from_period, to_period, cur_period, accounts))
         return ledger
 
-    def _fetch_optional_modules(self, from_period: str, to_period: str) -> dict:
-        """发票 / 出纳账户 / 日记账（可选模块，失败降级为空并保留原因）。"""
-        out: dict = {"invoices": [], "cashier_accounts": [], "journals": [], "journal_begin": {}}
+    def _fetch_optional_modules(self, from_period: str, to_period: str,
+                                cur_period: str = "", accounts: list | None = None) -> dict:
+        """发票 / 出纳账户 / 日记账 / 资产（可选模块，失败降级为空并保留原因）。"""
+        out: dict = {"invoices": [], "cashier_accounts": [], "journals": [], "journal_begin": {},
+                     "asset_types": [], "assets": [], "asset_depts": [],
+                     "asset_subject_map": {}, "asset_entry_period": ""}
         # 发票按开票日期（YYYYMMDD）查询：启用期间月初 → 查询截止月月末
         inv_from = from_period + "01"
         inv_to = to_period + f"{calendar.monthrange(int(to_period[:4]), int(to_period[4:6]))[1]:02d}"
@@ -354,9 +362,9 @@ class JdyAdapter(PlatformAdapter):
         except BridgeError as e:
             out["invoices_error"] = str(e)
         try:
-            accounts = self.client.cashier_accounts()
-            rows, begin = load_all_journals(self.client, accounts, from_period, to_period)
-            out["cashier_accounts"] = accounts
+            cashier_accounts = self.client.cashier_accounts()
+            rows, begin = load_all_journals(self.client, cashier_accounts, from_period, to_period)
+            out["cashier_accounts"] = cashier_accounts
             out["journals"] = rows
             out["journal_begin"] = begin
         except SessionError:
@@ -364,6 +372,19 @@ class JdyAdapter(PlatformAdapter):
         except BridgeError as e:
             # 日记账拉取失败时账户一并丢弃：只建账户不导流水会在目标账套留下空账户
             out["journals_error"] = str(e)
+        # 资产：卡片按账套当前会计期间查询（期初折旧状态），类别/部门/科目映射随卡片清洗
+        try:
+            entry_period = cur_period or to_period
+            subject_map = {str(a.get("id")): str(a.get("number") or "").strip() for a in accounts or []}
+            out["asset_types"] = self.client.asset_types()
+            out["asset_depts"] = self.client.aux_departments()
+            out["assets"] = load_all_assets(self.client, entry_period)
+            out["asset_subject_map"] = subject_map
+            out["asset_entry_period"] = entry_period
+        except SessionError:
+            raise
+        except BridgeError as e:
+            out["assets_error"] = str(e)
         return out
 
     def build_payload(self, ledger: dict, opts: dict) -> ImportPayload:
@@ -398,6 +419,14 @@ class JdyAdapter(PlatformAdapter):
                 ledger.get("cashier_accounts") or [], ledger.get("journal_begin") or {}
             ),
             journals=clean_journals(ledger.get("journals") or [], ledger.get("cashier_accounts") or []),
+            asset_types=clean_asset_types(ledger.get("asset_types") or [], ledger.get("asset_subject_map") or {}),
+            assets=clean_assets(
+                ledger.get("assets") or [],
+                ledger.get("asset_types") or [],
+                ledger.get("asset_depts") or [],
+                ledger.get("asset_subject_map") or {},
+                str(ledger.get("asset_entry_period") or ""),
+            ),
         )
 
     # ---------- 透传调试 ----------

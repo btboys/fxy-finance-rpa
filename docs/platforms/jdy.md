@@ -377,7 +377,7 @@ app-token: <token>
 
 ---
 
-## 5.2 资产模块
+## 5.2 资产模块（已接入迁移）
 
 页面路由：`/assets/fixed-assets-cards`（卡片）、`/assets/fixed-assets-class`（类别）、`/assets/depreciation-detail-sheets`、`/assets/depreciation-summary-sheets`、`/assets/deprecition-voucher`（折旧凭证）、`/assets/fixed-assets-change-record`。
 接口命名空间：`/jdy-fi/<acctId>/fa/v1/…`。
@@ -431,6 +431,23 @@ POST /fa/v1/card/list
 ### 折旧（已发现，未接入）
 
 `POST /fa/v1/depreciation/vch-setting`、`POST /fa/v1/depreciation/vch`、`POST /fa/v1/depreciation/gen-voucher`（折旧凭证生成）；折旧明细/汇总表在 `/assets/depreciation-detail-sheets`、`/assets/depreciation-summary-sheets` 页面的分包中，尚未抓取请求参数。
+
+### 迁移口径（实测确认）
+
+- **查询期间语义**：`addPeriodBefore=P` 返回的 `usagePeriods`/`deprService` 是 **P 的期初状态**
+  （已折旧至 P-1 月）；`deprServiceEnd`/`netValEnd` 是 P 的期末状态。实测：厂房 2021-05 启用、
+  月折旧 2295.83，P=202412 时 usagePeriods=42（2021-06..2024-11）、deprService=96425、
+  deprServiceEnd=98720.83（含 12 月）。
+- **迁移策略**：卡片按账套当前会计期间 `CURPERIOD` 查询，录入期间 = CURPERIOD 月初，
+  期初已折旧月份/累计折旧取期初值，之后由纷析云按月续提（迁入卡开始使用早于录入期间时录入月接续计提），
+  与已迁移折旧凭证（截至 CURPERIOD-1）不重不漏。
+- **本年累计折旧**：卡片 `ytdDepreciation` 字段部分未回填（实测有 0 有值），统一按
+  「录入年度内录入期间之前的已折旧月份 × 月折旧额」计算，与实测非零值完全吻合。
+- **部门**：卡片 `deptIds` 引用**辅助核算部门**（`/gl/v1/item/page?itemClassId=6`），
+  不是基础资料部门（`/bs/v1/dept`，实测两者 id 体系不同）。
+- 卡片科目字段：`faAcctId` 资产科目 / `deprAcctId` 累计折旧 / `feeAcctId` 折旧费用 /
+  `faCleanAccountId` 清理 / `taxAccountId` 进项税，均为科目 id，客户端反查编码回链。
+- 仅迁使用中（state=1）卡片；已折旧月份与累计折旧不同步（一为 0 一非 0）的异常卡片跳过。
 
 ---
 
@@ -540,7 +557,8 @@ POST /ca/v1/journal-list
 `{"platform":"jdy","acctId","companyName","vatType","accountStandard","standardAuto"}`
 在客户端本地拉取+清洗，push 到纷析云 `/sync/jdy/push`。详见 [ARCHITECTURE.md](../ARCHITECTURE.md)。
 push 契约支持可选 `balances`（期初余额）、`enableDate`（启用日期）、`invoices`（发票）、
-`cashierAccounts`（出纳账户）与 `journals`（日记账流水）；精斗云客户端取 finance/balance **启用前期初**随导入推送，
+`cashierAccounts`（出纳账户）、`journals`（日记账流水）、`assetTypes`（资产类别）与 `assets`（资产卡片）；
+精斗云客户端取 finance/balance **启用前期初**随导入推送，
 启用日期取账套 `PERIOD`，凭证查询范围为 **PERIOD → 当前月份+3**（覆盖未结账期间凭证）。
 发票按开票日期（启用期间月初 → 截止月月末）、日记账按期间（PERIOD → 当前月份+3）拉取；
 发票/日记账为可选模块，来源账套未开通或接口异常时降级为空、不阻断凭证迁移。
@@ -548,7 +566,8 @@ push 契约支持可选 `balances`（期初余额）、`enableDate`（启用日�
 （类型+编码/名称匹配，关联科目与币别、期初余额种子）再建期初行、批量导入流水（余额链重算）。
 凭证关联为双向：单据侧写 voucherId，凭证侧回写 businessType/businessIds（invoice/cashier，
 与站内生成凭证/关联凭证同口径）；同一凭证被发票与流水同时引用时凭证侧标 invoice（发票优先），
-流水保留单向引用。
+流水保留单向引用。资产走 AssetsService.importBatch（与 Excel 导入同口径：类别/部门缺失补建、
+期初原值与累计折旧入账、静默期初凭证，后续折旧由账套计提）。
 实测语义确认：有 24/694 张凭证历史的账套该接口仍返回建账录入值（全零），行内 `yearPeriod`=启用期间；
 `period` 参数被忽略、`showCur` 为币别开关。启用前期初 + 全量凭证重建不重复计算。
 `expand=false` 时父级行（detail=0）余额为聚合值且嵌套 `child` 末级行——清洗递归展开只取末级，

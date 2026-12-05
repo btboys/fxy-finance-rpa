@@ -21,6 +21,8 @@ class ImportPayload:
     invoices: list[dict] = field(default_factory=list)          # 发票模块（可选）
     cashier_accounts: list[dict] = field(default_factory=list)  # 出纳账户（可选，日记账依赖）
     journals: list[dict] = field(default_factory=list)          # 日记账流水（可选）
+    asset_types: list[dict] = field(default_factory=list)       # 资产类别（可选）
+    assets: list[dict] = field(default_factory=list)            # 固定资产卡片（可选）
 
     def to_push_body(self) -> dict:
         body = {
@@ -39,4 +41,8 @@ class ImportPayload:
             body["cashierAccounts"] = self.cashier_accounts
         if self.journals:
             body["journals"] = self.journals
+        if self.asset_types:
+            body["assetTypes"] = self.asset_types
+        if self.assets:
+            body["assets"] = self.assets
         return body

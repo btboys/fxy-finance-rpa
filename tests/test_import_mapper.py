@@ -3,6 +3,8 @@ import unittest
 
 from fxy_bridge.core.standard import detect_standard, infer_encoding
 from fxy_bridge.platforms.jdy.mapper import (
+    clean_asset_types,
+    clean_assets,
     clean_balances,
     clean_cashier_accounts,
     clean_invoices,
@@ -288,6 +290,67 @@ class ModuleMapperTest(unittest.TestCase):
         self.assertEqual(out[0]["exchangeRate"], 7.0)
         self.assertNotIn("oppositeAccountName", out[0])
         self.assertNotIn("voucherNo", out[0])
+
+    def test_资产类别清洗(self):
+        types = [{"id": "t1", "number": "001", "name": "房屋、建筑物", "deprMethod": 100,
+                  "usageYear": 20, "salvageRate": "0.05", "faAcctId": "a1", "deprAcctId": "a2"}]
+        out = clean_asset_types(types, {"a1": "1601", "a2": "1602"})
+        self.assertEqual(out[0]["code"], "001")
+        self.assertEqual(out[0]["depreciationMethod"], "平均年限法")
+        self.assertEqual(out[0]["useMonth"], 240)
+        self.assertEqual(out[0]["residualRate"], 5.0)
+        self.assertEqual(out[0]["assetSubjectCode"], "1601")
+        self.assertEqual(out[0]["depreciationSubjectCode"], "1602")
+
+    def test_资产卡片清洗_实测口径(self):
+        # 样例取自山东问云真实卡片（查询期间 202412，期初已折旧 42 个月）
+        types = [{"id": "t1", "number": "001", "name": "房屋、建筑物"}]
+        depts = [{"id": "d1", "number": "06", "name": "生产部"}]
+        rows = [{"card": {"number": "01", "name": "厂房", "typeId": "t1", "beginDate": "2021-05-01",
+                          "state": 1, "lifePeriods": 240, "usagePeriods": 42, "orgVal": "580000",
+                          "orgCredit": "0", "deprService": "96425", "perDepreciation": "2295.83",
+                          "salvageRate": "0.05", "faAcctId": "a1", "deprAcctId": "a2",
+                          "feeAcctId": "a3", "faCleanAccountId": "0", "taxAccountId": "0",
+                          "deptIds": ["d1"], "remark": ""}}]
+        out = clean_assets(rows, types, depts, {"a1": "1601", "a2": "1602", "a3": "5101002"}, "202412")
+        self.assertEqual(len(out), 1)
+        vo = out[0]
+        self.assertEqual(vo["entryDate"], "2024-12-01")
+        self.assertEqual(vo["startDate"], "2021-05-01")
+        self.assertEqual(vo["useMonth"], 42)
+        self.assertEqual(vo["totalDepreciation"], 96425.0)
+        self.assertEqual(vo["originalValue"], 580000.0)
+        self.assertEqual(vo["residualRate"], 0.05)  # 小数推送，服务端归一为百分数
+        self.assertEqual(vo["depreciationExpenseSubjectCode"], "5101002")
+        self.assertEqual(vo["deptCode"], "06")
+        self.assertEqual(vo["dept"], "生产部")
+        self.assertIs(vo["isPeriod"], True)
+        # 本年累计折旧 = 2024 年 1-11 月 × 月折旧额（与实测 ytd 字段口径一致）
+        self.assertEqual(vo["yearTotalDepreciation"], 25254.13)
+
+    def test_资产卡片清洗_本年折旧与跳过规则(self):
+        types = [{"id": "t1", "number": "001"}]
+        depts = [{"id": "d1", "number": "06", "name": "生产部"}]
+        smap = {"a1": "1601", "a2": "1602"}
+        base = {"typeId": "t1", "state": 1, "lifePeriods": 120, "orgVal": "10000",
+                "salvageRate": "0.05", "faAcctId": "a1", "deprAcctId": "a2", "deptIds": ["d1"]}
+        # 实测卡片02：2021-09 启用、38 个月、月折旧 448.88 → 2024 年 1-11 月 = 4937.68
+        ytd = dict(base, number="02", name="设备", beginDate="2021-09-01",
+                   usagePeriods=38, deprService="17057.44", perDepreciation="448.88")
+        # 停用卡片跳过
+        stopped = dict(base, number="03", name="停用设备", beginDate="2022-01-01", state=2,
+                       usagePeriods=10, deprService="1000", perDepreciation="100")
+        # 已折旧月份与累计折旧不同步跳过
+        inconsistent = dict(base, number="04", name="异常设备", beginDate="2022-01-01",
+                            usagePeriods=5, deprService="0", perDepreciation="100")
+        # 无部门跳过
+        no_dept = dict(base, number="05", name="无部门设备", beginDate="2022-01-01",
+                       usagePeriods=5, deprService="500", perDepreciation="100", deptIds=[])
+        out = clean_assets([{"card": c} for c in (ytd, stopped, inconsistent, no_dept)],
+                           types, depts, smap, "202412")
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["code"], "02")
+        self.assertEqual(out[0]["yearTotalDepreciation"], 4937.68)
 
     def test_日记账拉取_过滤期初合成行(self):
         class FakeClient:
