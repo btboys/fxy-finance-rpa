@@ -8,6 +8,12 @@
 - 柠檬云接口实测文档：[docs/platforms/nmy.md](docs/platforms/nmy.md)
 - 架构与新平台接入指南：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
+## 界面预览
+
+| 入口：纷析云授权 + 来源平台选择 | 精斗云工作台：账套比对 + 批量导入 |
+|---|---|
+| ![入口页](docs/screenshots/home.png) | ![精斗云工作台](docs/screenshots/workbench.png) |
+
 ## 迁移范围
 
 | 模块 | 内容 | 说明 |
