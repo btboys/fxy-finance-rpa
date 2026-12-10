@@ -1,6 +1,6 @@
 [project]
 name = "fxy-bridge"
-version = "0.8.0"
+version = "0.8.1"
 description = "纷析云旧账导入客户端工具（多平台桥接）"
 license = {text = "Apache-2.0"}
 requires-python = ">=3.10"
