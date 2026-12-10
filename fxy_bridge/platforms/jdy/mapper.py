@@ -100,8 +100,13 @@ def clean_vouchers(rows: list[dict]) -> list[dict]:
     键名用服务端 VoucherJdyImportVo 的 @Alias 中文口径（hutool 按别名反序列化，
     英文字段名会全部落空导致「导入凭证数据为空」）。
 
-    分录字段实测：amount 本币 / amountFor 原币 / cur 币别 / rate 汇率 / qty 数量 / price 单价；
-    非数量核算与非外币分录的 qty/price 为 "0"、cur 为 "RMB"，不映射（服务端按本位币/无数量处理）。
+    分录字段实测：explanation 分录摘要 / amount 本币 / amountFor 原币 / cur 币别 / rate 汇率 /
+    qty 数量 / price 单价；非数量核算与非外币分录的 qty/price 为 "0"、cur 为 "RMB"，
+    不映射（服务端按本位币/无数量处理）。
+
+    摘要必须取分录自身的 explanation：精斗云一张凭证的各行摘要可以互不相同（实测进销存生成的凭证，
+    应收账款行是「存货名+编码」，损益行是多行存货拼接的长文本），整单 explanation 只是首行摘要，
+    逐行沿用会把每行摘要都写成同一句。
     """
     out = []
     for row in rows:
@@ -109,7 +114,7 @@ def clean_vouchers(rows: list[dict]) -> list[dict]:
             vo = {
                 "凭证字号": _voucher_no(row.get("voucherNo")),
                 "日期": row.get("date"),
-                "摘要": row.get("explanation"),
+                "摘要": str(entry.get("explanation") or "").strip() or str(row.get("explanation") or ""),
                 "科目": entry.get("accountName"),
                 "制单人": row.get("userName"),
                 "审核人": row.get("checkName"),

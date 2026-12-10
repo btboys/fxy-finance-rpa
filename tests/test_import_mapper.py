@@ -124,6 +124,28 @@ class ImportMapperTest(unittest.TestCase):
         self.assertEqual(out[0]["原币金额"], 1600.0)
         self.assertEqual(out[0]["汇率"], 5.0)
 
+    def test_凭证摘要取分录自身摘要(self):
+        """一张凭证各行摘要可以不同，必须逐行取分录 explanation，不能整单共用首行摘要。
+
+        实测（铭强玻璃 2026年11期）：应收行摘要「玻璃2635…1336」，主营收入行是整张单的多行
+        存货拼接长文本；整单 explanation 只是首行摘要，逐行沿用会让每行都变成同一句。
+        """
+        row = {
+            "voucherNo": "记-1", "date": "2026-11-30", "explanation": "玻璃26352000002572321336",
+            "entries": [
+                {"explanation": "玻璃26352000002572321336", "accountName": "112214 应收账款_裕民",
+                 "dc": 1, "amount": "27039.20"},
+                {"explanation": "玻璃、玻璃镜，4厘米白玻钢化/914*1219", "accountName": "5001 主营业务收入",
+                 "dc": -1, "amount": "3928342.50"},
+                {"accountName": "22210106 应交税费_销项税", "dc": -1, "amount": "5106846.60"},
+            ],
+        }
+        out = clean_vouchers([row])
+        self.assertEqual(out[0]["摘要"], "玻璃26352000002572321336")
+        self.assertEqual(out[1]["摘要"], "玻璃、玻璃镜，4厘米白玻钢化/914*1219")
+        # 分录没带摘要时回退整单摘要，避免服务端「摘要不能为空」
+        self.assertEqual(out[2]["摘要"], "玻璃26352000002572321336")
+
     def test_凭证本位币无数量分录不映射数量外币(self):
         """本位币 + 非数量核算：qty/price 为 "0"、cur 为 "RMB"，不能写成数量/币别。"""
         entry = {"accountName": "1601 固定资产", "cur": "RMB", "rate": "1", "dc": 1,
