@@ -34,6 +34,23 @@ def _blocked(resp) -> bool:
     return resp is not None and resp.status_code == 403 and "text/html" in ctype
 
 
+def _failure_message(data: dict, status_code: int) -> str:
+    """业务失败提示：服务端把明细校验结果放在 data（如期初校验的违规科目清单），一并展示。
+
+    期初校验（errcode 5002）的 msg 只有「以下损益类科目期初数据不符合要求」，
+    不带科目就没有可操作性，这里把明细拼进来让用户知道该改哪个科目。
+    """
+    message = str(data.get("msg") or f"纷析云接口错误 ({status_code})")
+    detail = data.get("data")
+    if isinstance(detail, list):
+        items = [str(it).strip() for it in detail if str(it).strip()]
+        if items:
+            shown = "；".join(items[:5])
+            more = f"；…等 {len(items)} 项" if len(items) > 5 else ""
+            message = f"{message}：{shown}{more}"
+    return message
+
+
 class FxyClient:
     def __init__(self, base: str, api: str, token: str, user: str):
         self.base = base
@@ -152,7 +169,7 @@ class FxyClient:
                 raise BridgeError("纷析云网关拦截了导入请求（返回拦截页），请确认客户端为最新版本", "BLOCKED")
             raise BridgeError(f"纷析云服务端返回非 JSON ({resp.status_code})，请检查服务器地址")
         if not data.get("success"):
-            raise BridgeError(data.get("msg") or f"纷析云接口错误 ({resp.status_code})", str(data.get("code")))
+            raise BridgeError(_failure_message(data, resp.status_code), str(data.get("code")))
         return data.get("data")
 
     def account_sets(self, page_size: int = 500) -> list[dict]:

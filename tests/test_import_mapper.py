@@ -12,6 +12,7 @@ from fxy_bridge.platforms.jdy.mapper import (
     clean_subjects,
     clean_vouchers,
     load_all_journals,
+    subject_group,
 )
 
 ACCOUNT_ROW = {
@@ -123,6 +124,32 @@ class ImportMapperTest(unittest.TestCase):
         self.assertEqual(out[0]["外币代码"], "USD")
         self.assertEqual(out[0]["原币金额"], 1600.0)
         self.assertEqual(out[0]["汇率"], 5.0)
+
+    def test_科目类别按服务端口径归一(self):
+        """农民专业合作社/非营利等准则的类别名要归一，否则服务端一律当损益。
+
+        服务端 jdyType 只认 流动资产/非流动资产/流动负债/非流动负债/所有者权益/成本，其余归损益。
+        实测：福清市马洋亭下花木种植农民专业合作社「142001 枫树」（农业资产）期初 1,000 万，
+        被当损益后触发「损益类科目期初余额必须为 0」，整账导入失败。
+        """
+        cases = {
+            "农业资产": "非流动资产",
+            "固定资产": "非流动资产",
+            "无形资产": "非流动资产",
+            "对外投资": "非流动资产",
+            "长期负债": "非流动负债",
+            "所有者权益": "所有者权益",
+            "成本": "成本",
+            "损益": "损益",
+            "未知类别": "损益",
+        }
+        for raw, expected in cases.items():
+            self.assertEqual(subject_group(raw), expected, raw)
+
+    def test_科目类别归一后写入清洗结果(self):
+        row = dict(ACCOUNT_ROW, number="142001", name="枫树", groupName="农业资产")
+        out = clean_subjects([row], {})
+        self.assertEqual(out[0]["type"], "非流动资产")
 
     def test_凭证摘要取分录自身摘要(self):
         """一张凭证各行摘要可以不同，必须逐行取分录 explanation，不能整单共用首行摘要。

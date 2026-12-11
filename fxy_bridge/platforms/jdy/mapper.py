@@ -54,6 +54,50 @@ def _aux_categories(row: dict, class_name_by_id: dict[str, str]) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+# 精斗云科目类别（groupName）-> 服务端 jdyType 认识的类别名。
+#
+# 服务端 SyncJdyService#jdyType 只认「流动资产/非流动资产 -> 资产、流动负债/非流动负债 -> 负债、
+# 所有者权益 -> 权益、成本 -> 成本」，其余一律当「损益」。农民专业合作社 / 非营利 / 工会等准则的
+# 类别名不在其中（农业资产、固定资产、无形资产、对外投资、长期负债、净资产…），会被错判成损益：
+# 资产、负债类期初行因此走「损益类科目期初余额必须为 0」校验，整账导入直接失败
+# （实测：福清市马洋亭下花木种植农民专业合作社「142001 枫树」期初 1,000 万被判成损益）。
+#
+# 这里归一成服务端已支持的类别名，客户端发版即可生效，不依赖服务端升级；
+# 「净资产 / 收入 / 支出」原样透传，服务端后续按同名类别接收（旧服务端仍当损益，与改造前一致）。
+_GROUP_ALIASES = {
+    "农业资产": "非流动资产",
+    "固定资产": "非流动资产",
+    "无形资产": "非流动资产",
+    "对外投资": "非流动资产",
+    "长期投资": "非流动资产",
+    "长期资产": "非流动资产",
+    "其他资产": "非流动资产",
+    "递延资产": "非流动资产",
+    "长期负债": "非流动负债",
+    "长期借款": "非流动负债",
+    "非流动资产": "非流动资产",
+    "流动资产": "流动资产",
+    "流动负债": "流动负债",
+    "非流动负债": "非流动负债",
+    "所有者权益": "所有者权益",
+    "股东权益": "所有者权益",
+    "权益": "所有者权益",
+    "成本": "成本",
+    "收入": "收入",
+    "费用": "费用",
+    "支出": "支出",
+    "净资产": "净资产",
+}
+
+
+def subject_group(group_name: str) -> str:
+    """科目类别归一：精斗云各类准则的 groupName -> 服务端可识别口径（未知类别按损益）。"""
+    name = str(group_name or "").strip()
+    if not name:
+        return "损益"
+    return _GROUP_ALIASES.get(name, "损益")
+
+
 def clean_subjects(accounts: list[dict], class_name_by_id: dict[str, str]) -> list[dict]:
     """科目行 -> 导入科目字段。class_name_by_id：辅助核算类别 id -> 名称。"""
     out = []
@@ -61,7 +105,7 @@ def clean_subjects(accounts: list[dict], class_name_by_id: dict[str, str]) -> li
         vo = {
             "code": str(row.get("number") or "").strip(),
             "name": str(row.get("name") or "").strip(),
-            "type": str(row.get("groupName") or "").strip(),
+            "type": subject_group(row.get("groupName")),
             "balanceDirection": str(row.get("dcType") or "").strip(),
         }
         aux_names = _aux_categories(row, class_name_by_id)
