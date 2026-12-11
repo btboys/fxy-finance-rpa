@@ -31,6 +31,7 @@ from .mapper import (
     load_all_invoices,
     load_all_journals,
     load_all_vouchers,
+    unsupported_reason,
 )
 
 
@@ -331,13 +332,18 @@ class JdyAdapter(PlatformAdapter):
         from_period = str(info.get("PERIOD") or "").strip() or "200001"
         init = getattr(self.client, "init_data", None)
         accounts = _rows(self.client.fi("GET", "/bs/v1/account/list", params={"expand": "true"}))
+        acct_classes = _rows(self.client.fi("GET", "/bs/v1/account-class"))
+        # 政府会计制度（财务会计 + 预算会计）没有对应准则，拉凭证前就拦下，避免白跑一遍再失败
+        reason = unsupported_reason(acct_classes, accounts)
+        if reason:
+            raise BridgeError(reason, "UNSUPPORTED_STANDARD")
         ledger = {
             "info": info,
             "init": init if isinstance(init, dict) else {},
             "to_period": to_period,
             "accounts": accounts,
             "aux_classes": _rows(self.client.fi("GET", "/gl/v1/itemClass")),
-            "acct_classes": _rows(self.client.fi("GET", "/bs/v1/account-class")),
+            "acct_classes": acct_classes,
             "vouchers": load_all_vouchers(self.client, to_period, from_period=from_period),
             "balances": self.client.finance_balances(),
             "start_period": str(info.get("PERIOD") or "") or None,

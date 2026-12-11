@@ -13,6 +13,7 @@ from fxy_bridge.platforms.jdy.mapper import (
     clean_vouchers,
     load_all_journals,
     subject_group,
+    unsupported_reason,
 )
 
 ACCOUNT_ROW = {
@@ -150,6 +151,19 @@ class ImportMapperTest(unittest.TestCase):
         row = dict(ACCOUNT_ROW, number="142001", name="枫树", groupName="农业资产")
         out = clean_subjects([row], {})
         self.assertEqual(out[0]["type"], "非流动资产")
+
+    def test_政府会计制度标记不支持(self):
+        """政府会计（财务会计 + 预算会计）没有对应准则：按预算类别或预算科目识别后拦下，
+        实测账套「福建省福清市公证处」科目类别为 资产/负债/净资产/收入/费用/预算。"""
+        gov_classes = [{"name": n} for n in ("资产", "负债", "净资产", "收入", "费用", "预算")]
+        self.assertIn("政府会计", unsupported_reason(gov_classes, []))
+        self.assertIn("政府会计", unsupported_reason([{"name": "资产"}], [{"number": "8001", "groupName": "预算结余"}]))
+
+    def test_企业与非企业准则不误判不支持(self):
+        for names in (("资产", "负债", "所有者权益", "成本", "损益"), ("资产", "负债", "权益", "成本", "损益")):
+            classes = [{"name": n} for n in names]
+            self.assertIsNone(unsupported_reason(classes, [{"groupName": "流动资产"}]))
+        self.assertIsNone(unsupported_reason([{"name": "资产"}], [{"groupName": "农业资产"}]))
 
     def test_凭证摘要取分录自身摘要(self):
         """一张凭证各行摘要可以不同，必须逐行取分录 explanation，不能整单共用首行摘要。

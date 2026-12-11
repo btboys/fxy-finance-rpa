@@ -504,6 +504,14 @@ def _import(h) -> None:
         })
         return
     except BridgeError as e:
+        if e.code == "UNSUPPORTED_STANDARD":
+            # 已知限制（政府会计制度），不是导入失败：不落失败记录，前端标「不支持」
+            h._json(HTTPStatus.EXPECTATION_FAILED, {
+                "error": str(e),
+                "code": e.code,
+                "unsupported": True,
+            })
+            return
         fail(HTTPStatus.BAD_GATEWAY, f"{meta['name']}数据拉取失败：{e}", e.code or "")
         return
     except Exception as e:  # noqa: BLE001 - 适配器异常统一 502，不断连接

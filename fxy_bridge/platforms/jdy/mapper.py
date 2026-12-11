@@ -98,6 +98,23 @@ def subject_group(group_name: str) -> str:
     return _GROUP_ALIASES.get(name, "损益")
 
 
+def unsupported_reason(acct_classes: list[dict], accounts: list[dict]) -> str | None:
+    """政府会计制度账套暂不支持迁移，返回原因（可迁移则返回 None）。
+
+    判据：科目类别里出现「预算」，或存在预算会计科目（预算收入/预算支出/预算结余）。
+    政府会计是「财务会计 + 预算会计」双分录，纷析云没有对应准则：预算会计科目无处安放，
+    净资产/收入/费用也只能被并进损益，迁过去报表口径会失真，故直接标记为不支持。
+    """
+    class_names = {str(c.get("name") or "").strip() for c in acct_classes or []}
+    if "预算" in class_names:
+        return "该账套使用政府会计制度（财务会计 + 预算会计），暂不支持迁移"
+    budget_subjects = [a for a in accounts or [] if str(a.get("groupName") or "").startswith("预算")]
+    if budget_subjects:
+        return (f"该账套使用政府会计制度（含 {len(budget_subjects)} 个预算会计科目），"
+                "暂不支持迁移")
+    return None
+
+
 def clean_subjects(accounts: list[dict], class_name_by_id: dict[str, str]) -> list[dict]:
     """科目行 -> 导入科目字段。class_name_by_id：辅助核算类别 id -> 名称。"""
     out = []
