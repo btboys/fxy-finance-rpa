@@ -281,9 +281,19 @@ class JdyAdapter(PlatformAdapter):
     # ---------- 账套与导入 ----------
 
     def _accounts_data(self) -> dict:
+        """取账套列表，失败时最多重进一次账套。
+
+        - 会话类失败（303 / 无 app-token / 非 JSON 4xx）：直接重进；
+        - 网关 5xx：可能是产品会话被顶掉，先按会话失效重进一次自愈，仍失败再把上游状态报出去。
+          否则用户点「重新加载账套」会一直带着旧 token 撞同一面墙。
+        """
         try:
             return self.client.vip_accounts()
         except SessionError:
+            return self.client.enter_cloud_accounting()
+        except BridgeError as e:
+            if e.code != "ACCT_GATEWAY_ERROR":
+                raise
             return self.client.enter_cloud_accounting()
 
     def list_accounts(self) -> dict:
@@ -292,11 +302,12 @@ class JdyAdapter(PlatformAdapter):
             data = self._accounts_data()
         except NoCloudService as e:
             # 会话有效但当前企业没有记账服务：交由前端引导切换企业，而不是让用户重新登录
+            detail = str(e).strip() or "当前企业未开通云会计服务"
             return {
                 "total": 0,
                 "items": [],
                 "reason": e.code or "NO_CLOUD_SERVICE",
-                "message": "当前企业未开通云会计服务，请在「当前企业」处切换到已开通的企业后重新加载",
+                "message": f"{detail}，请在「当前企业」处切换到已开通的企业后重新加载",
             }
         items = []
         for row in data.get("items") or []:

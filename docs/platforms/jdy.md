@@ -612,5 +612,12 @@ python3 -m fxy_bridge desktop                       # 桌面窗口（需 pywebvi
 5. 凭证列表 `pageSize` 上限未测；本仓库用 50/页。
 6. 企业可能同时开通多个 `serviceType=17` 的服务（实测「京东华」与「云会计多账套plus」并存）：
    `cloud_service()` 必须优先按服务名匹配云会计，否则误入其他产品导致 vip1-hz 账套接口 502。
+   实测「陈凌峰」同时开通「云进销存」+「云会计多账套plus」且列表顺序不稳定，因此匹配分级：
+   云会计 > 云财贸/云财务/云代账 > 泛匹配（**排除进销存**）；进销存落在 `vip2.jdy.com`（scm 集群），
+   进错产品后调 `/acct/bu.do?m=list` 只会拿到网关 5xx HTML 错误页。
+   进入服务后以落点域名作为产品域（`vip_base`），并用 `findCurrentEmp` 是否返回记账口径 JSON 判定产品。
 7. 发票/日记账迁移不含附件（发票 PDF/影像、流水回单图片）与辅助核算维度展开；
    发票凭证回链按「期间+字号」匹配，来源未生成凭证的发票不带关联。
+8. 同名产品会话 cookie 会跨域并存（`vip2` 与 `vip1-hz` 都有 `app-token`），
+   `jar.get(name)` 此时抛 `CookieConflictError`：取 cookie 一律走 `JdyClient._cookie()`，
+   清会话时清掉**所有** `*.jdy.com` 上的产品会话 cookie。

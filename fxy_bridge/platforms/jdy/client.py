@@ -17,10 +17,12 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlparse
 
 import requests
 from cryptography.hazmat.primitives.asymmetric import padding
@@ -49,8 +51,72 @@ USER_AGENT = http.BROWSER_UA
 VIP_HOST = "https://vip1-hz.jdy.com"
 ACCT_PRODUCT = "acct_v4"
 
+# 记账口径只认「云会计」系列：它落在 vip1-hz 的 acct 接口上。
+# 「云进销存」是另一个产品（落 vip2 的 scm 集群），进去后再调 /acct/bu.do 只会拿到网关 5xx 错误页，
+# 前端表现为「账套接口返回非 JSON (502)」，因此不能把它当作记账服务入口。
+ACCT_SERVICE_NAMES = ("云会计",)
+FIN_SERVICE_NAMES = ("云财贸", "云财务", "云代账")
+NON_ACCT_SERVICE_NAMES = ("进销存",)
+
 
 _AUX_CLASS_NAMES = {1: "客户", 2: "职员", 3: "项目", 4: "存货", 5: "供应商", 6: "部门"}
+
+_TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _host_of(url: str) -> str:
+    try:
+        return urlparse(str(url or "")).netloc
+    except ValueError:
+        return ""
+
+
+def _html_digest(text: str, limit: int = 90) -> str:
+    """抽网关错误页里的一句可读文本：HTML 去掉标签，避免提示里全是尖括号。"""
+    raw = str(text or "")
+    title = _TITLE_RE.search(raw)
+    plain = " ".join(_TAG_RE.sub(" ", title.group(1) if title else raw).split())
+    return plain[:limit]
+
+
+def _json_dict(resp: requests.Response | None) -> dict | None:
+    """响应体按 JSON 对象解析；非 JSON（网关 HTML 错误页、SSO 跳转页）或非对象返回 None。"""
+    if resp is None:
+        return None
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def _json_body(resp: requests.Response | None) -> dict | None:
+    """仅 200 + JSON 对象才算成功体，用于判定产品会话是否真的建立。"""
+    if resp is None or resp.status_code != 200:
+        return None
+    return _json_dict(resp)
+
+
+# findCurrentEmp 拿到记账口径会话的判定：200 + JSON 对象 + 无错误码、无未登录/失败提示
+_ACCT_FAIL_HINTS = ("未登录", "失败", "无权限", "登录超时", "error", "Error")
+
+
+def _acct_session_ok(resp: requests.Response | None) -> bool:
+    """findCurrentEmp 是否返回了可用的记账会话（而不是 SSO 跳转页/5xx/未登录 JSON）。"""
+    body = _json_body(resp)
+    if body is None:
+        return False
+    if str(body.get("errcode", "0")) not in ("0", "None"):
+        return False
+    msg = str(body.get("msg") or "")
+    return not any(h in msg for h in _ACCT_FAIL_HINTS)
+
+
+def _is_product_host(host: str) -> bool:
+    """产品域名白名单：只接受 jdy.com 及其子域，避免被跳转页/拦截页带偏整条产品链。"""
+    host = str(host or "").lstrip(".")
+    return bool(host) and (host == "jdy.com" or host.endswith(".jdy.com"))
 
 
 def _normalize_data_uri(uri: str) -> str:
@@ -131,11 +197,39 @@ class JdyClient:
         )
         self.verify_tls = verify_tls
         self.login_result: LoginResult | None = None
+        # 记账产品落点域名（由 enter 落点决定：云会计 vip1-hz、云进销存 vip2），默认 vip1-hz
+        self._vip_host: str | None = None
 
     # ---------- 基础 HTTP ----------
 
     def _url(self, path: str) -> str:
         return path if path.startswith("http") else self.base_url + path
+
+    @property
+    def vip_host(self) -> str:
+        return getattr(self, "_vip_host", None) or _host_of(VIP_HOST)
+
+    @property
+    def vip_base(self) -> str:
+        return "https://" + self.vip_host
+
+    def _cookie(self, name: str, host: str | None = None) -> str:
+        """按域名精确取 cookie。
+
+        requests 的 `jar.get(name)` 在**同名 cookie 跨域并存**时抛 CookieConflictError
+        （典型：先进云进销存拿到 vip2 的 app-token，再进云会计拿到 vip1-hz 的 app-token），
+        这里按「域名最长匹配」自己挑一个，绝不抛异常。
+        """
+        best, best_len = "", -1
+        for ck in self.s.cookies:
+            if ck.name != name:
+                continue
+            domain = (ck.domain or "").lstrip(".")
+            if host and domain and not (host == domain or host.endswith("." + domain)):
+                continue
+            if len(domain) > best_len:
+                best, best_len = ck.value, len(domain)
+        return best
 
     def request(
         self,
@@ -187,13 +281,13 @@ class JdyClient:
     def _warm_browser(self) -> None:
         """打开登录页，让服务端下发 tgw_l7_route / rec_id / browserId。"""
         self.s.get(LOGIN_PAGE, timeout=self.timeout, verify=self.verify_tls)
-        if not self.s.cookies.get("browserId"):
+        if not self._cookie("browserId"):
             self.s.cookies.set("browserId", uuid.uuid4().hex, domain=".jdy.com", path="/")
 
     def _warm_up(self, account: str) -> None:
         """登录前的账号维度暖场（灰名单探测 + 系统参数 + 登录态检查）。"""
         self._warm_browser()
-        browser_id = self.s.cookies.get("browserId")
+        browser_id = self._cookie("browserId")
         self.post(
             "/workbench/api/extension/gray/isGrayAccount",
             {"account": account, "browserId": browser_id},
@@ -225,7 +319,7 @@ class JdyClient:
         data = data or {}
         if data.get("twoFactorTipType"):
             raise TwoFactorRequired("账号需要二次验证 (twoFactorTipType)", payload=data)
-        if not self.s.cookies.get("jdySessionId"):
+        if not self._cookie("jdySessionId"):
             raise BridgeError("登录响应未下发 jdySessionId", payload=data)
 
         result = LoginResult(uid=data.get("uid"), raw_login=data)
@@ -336,6 +430,7 @@ class JdyClient:
         """丢弃云会计产品会话缓存（切换企业 / 重新进入服务前调用）。"""
         for name in ("_fi_base", "_fi_token", "_fi_headers", "_opened_at", "_account_item"):
             self.__dict__.pop(name, None)
+        self._vip_host = None  # 落点域名随产品会话一起失效，回到默认 vip1-hz
         self.account_id = None
         self.init_data = {}
         self._clear_vip_cookies()
@@ -354,16 +449,19 @@ class JdyClient:
 
     def vip_accounts(self, product_type: str = ACCT_PRODUCT) -> dict:
         """POST /acct/bu.do?m=list，需要云会计产品会话（app-token + dbId 等 cookie）。"""
-        token = self.s.cookies.get("app-token") or os.environ.get("JDY_VIP_APP_TOKEN", "")
+        token = self._cookie("app-token", self.vip_host) or os.environ.get("JDY_VIP_APP_TOKEN", "")
+        if not token:
+            # 没有产品会话就别发这一枪：落到网关只会拿到看不懂的 HTML 错误页
+            raise SessionError("云会计产品会话未建立，需要先进入账套")
         resp = self.s.post(
-            VIP_HOST + "/acct/bu.do?m=list",
+            self.vip_base + "/acct/bu.do?m=list",
             data={"productType": product_type},
             headers={
                 "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
                 "X-Requested-With": "XMLHttpRequest",
-                "Origin": VIP_HOST,
+                "Origin": self.vip_base,
                 "ajax_flag": "1",
-                "Referer": VIP_HOST + "/mulAcct/dist/index.html",
+                "Referer": self.vip_base + "/mulAcct/dist/index.html",
                 "app-token": token,
             },
             allow_redirects=False,
@@ -371,9 +469,16 @@ class JdyClient:
         )
         if resp.status_code in (301, 302, 303, 307):
             raise SessionError("云会计会话无效，需要先进入账套")
-        try:
-            body = resp.json()
-        except ValueError:
+        body = _json_dict(resp)
+        if body is None:
+            # 网关 5xx（HTML 错误页）不是会话问题：重进账套无用，直接把上游状态摆出来
+            if resp.status_code >= 500:
+                detail = _html_digest(resp.text) or "无响应内容"
+                raise BridgeError(
+                    f"云会计账套接口异常（HTTP {resp.status_code}）：{detail}。"
+                    "请稍后重试；若持续出现，请确认当前企业已开通云会计",
+                    "ACCT_GATEWAY_ERROR",
+                ) from None
             raise SessionError(f"账套接口返回非 JSON ({resp.status_code})")
         data = body.get("data") or {}
         if "items" not in data or body.get("msg") not in (None, "操作成功"):
@@ -383,30 +488,38 @@ class JdyClient:
     def cloud_service(self) -> dict | None:
         """当前企业的云会计服务项。
 
-        优先按服务名匹配（云会计/云财贸/云进销存）：企业可能同时开通其他产品
-        （如「京东华」，serviceType 同为 17），按 JSON 泛匹配会误选导致进入错误产品、
-        vip1-hz 账套接口 502。服务名未命中时才回退旧的泛匹配。
+        企业可能同时开通多个产品（实测「陈凌峰」同时有「云进销存」和「云会计多账套plus」），
+        服务列表顺序不保证，按 JSON 泛匹配或「任一财务名命中」都会误选到云进销存，
+        进去后调云会计账套接口就是网关 502。因此分级匹配：
+            1. 云会计（多账套plus 等，落在 vip1-hz 的 acct 接口）
+            2. 云财贸/云财务/云代账（同属记账口径，兜底）
+            3. 服务名不含进销存的泛匹配（兼容 serviceType 17 等老口径）
         """
         items = (self.services(page_size=50) or {}).get("itemList") or []
-        name_hints = ("云会计", "云财贸", "云进销存")
+        for names in (ACCT_SERVICE_NAMES, FIN_SERVICE_NAMES):
+            for item in items:
+                if any(h in str(item.get("serviceName") or "") for h in names):
+                    return item
         for item in items:
-            if any(h in str(item.get("serviceName") or "") for h in name_hints):
-                return item
-        hints = ("云会计", "云进销存", "云财贸", "精斗云")
-        for item in items:
-            if any(h in json.dumps(item, ensure_ascii=False) for h in hints) or item.get("serviceType") == 17:
+            name = str(item.get("serviceName") or "")
+            if any(h in name for h in NON_ACCT_SERVICE_NAMES):
+                continue
+            if item.get("serviceType") == 17 or "精斗云" in json.dumps(item, ensure_ascii=False):
                 return item
         return None
 
     _VIP_COOKIES = ("ysSession", "app-token", "dbId", "siId", "authCode", "group", "grp", "serviceType")
 
     def _clear_vip_cookies(self) -> None:
-        """清掉历史 vip 会话 cookie，避免与本轮实时下发的新会话冲突。"""
+        """清掉所有 *.jdy.com 上的产品会话 cookie，避免与本轮实时下发的新会话冲突。
+
+        不能只清 vip1-hz：先进过云进销存时 vip2 上也会留下同名 app-token，
+        requests 读同名 cookie 会抛 CookieConflictError。
+        """
         jar = self.s.cookies
         for cookie in list(jar):
-            if cookie.name in self._VIP_COOKIES and "vip1-hz" in (cookie.domain or ""):
-                jar.clear(cookie.domain, cookie.path, cookie.name)
-            elif cookie.name in self._VIP_COOKIES and cookie.domain in (".jdy.com", "jdy.com"):
+            domain = (cookie.domain or "").lstrip(".")
+            if cookie.name in self._VIP_COOKIES and (domain == "jdy.com" or domain.endswith(".jdy.com")):
                 jar.clear(cookie.domain, cookie.path, cookie.name)
 
     def enter_cloud_accounting(self, product_type: str = ACCT_PRODUCT) -> dict:
@@ -422,7 +535,8 @@ class JdyClient:
         self.reset_product_session()
         item = self.cloud_service()
         if not item:
-            raise NoCloudService("当前企业未开通云会计/进销存服务", "NO_CLOUD_SERVICE")
+            raise NoCloudService("当前企业未开通云会计服务", "NO_CLOUD_SERVICE")
+        service_name = str(item.get("serviceName") or "未知服务")
         service_id = item.get("serviceId") or item.get("accountId")
         if not service_id:
             raise SessionError("服务项缺少 serviceId", payload=item)
@@ -430,14 +544,32 @@ class JdyClient:
         url = data.get("url")
         if not url:
             raise SessionError("进入服务未返回入口地址", payload=data)
-        self.get(url, allow_redirects=True)  # 落到 vip1-hz，拿到产品会话 cookie
-        if not self.s.cookies.get("app-token"):
-            raise SessionError("进入服务后未获得 app-token", payload=data)
-        self.post(
-            VIP_HOST + "/acct/employee.do?m=findCurrentEmp",
-            headers={"X-Requested-With": "XMLHttpRequest", "Referer": VIP_HOST + "/mulAcct/dist/index.html"},
+        landed = self.get(url, allow_redirects=True)  # 落到产品域名（云会计 vip1-hz），拿到产品会话 cookie
+        host = _host_of(landed.url) or _host_of(url)
+        if not _is_product_host(host):
+            # 落点不是产品域（SSO / 拦截页 / 跳转异常）：回退默认产品域，交给下面的会话判定处理，
+            # 不把整条产品链指向一个来路不明的域名
+            host = _host_of(VIP_HOST)
+        self._vip_host = host
+        emp = self.post(
+            self.vip_base + "/acct/employee.do?m=findCurrentEmp",
+            headers={"X-Requested-With": "XMLHttpRequest", "Referer": self.vip_base + "/mulAcct/dist/index.html"},
             raise_on_error=False,
         )
+        # 非记账产品（如云进销存）也能「进入成功」，但它的 acct 接口要么跳 SSO 登录页、要么 5xx；
+        # 用 findCurrentEmp 是否返回记账口径 JSON 判定产品，避免后面拿账套时才报看不懂的 502。
+        if not _acct_session_ok(emp):
+            is_fin_product = any(h in service_name for h in ACCT_SERVICE_NAMES + FIN_SERVICE_NAMES)
+            self.reset_product_session()
+            if is_fin_product:
+                raise SessionError(
+                    f"进入「{service_name}」后未取得记账会话（HTTP {emp.status_code}），请重新加载账套",
+                    payload={"host": host},
+                )
+            raise NoCloudService(
+                f"当前企业进入的是「{service_name}」，没有云会计服务",
+                "NO_CLOUD_SERVICE",
+            )
         return self.vip_accounts(product_type)
 
     # ---------- 账套（jdy-fi 产品接口） ----------
@@ -464,12 +596,13 @@ class JdyClient:
                 raise SessionError(f"账套 {account_id} 不在列表中", payload=items)
         else:
             item = items[0]
-        headers = {"Origin": VIP_HOST, "Referer": VIP_HOST + "/mulAcct/dist/index.html", "Content-Type": "application/json"}
-        auth_code = self.s.cookies.get("authCode")
+        base = self.vip_base
+        headers = {"Origin": base, "Referer": base + "/mulAcct/dist/index.html", "Content-Type": "application/json"}
+        auth_code = self._cookie("authCode", self.vip_host)
         ex = self.s.post(
-            VIP_HOST + "/auth/exchangeToken",
+            base + "/auth/exchangeToken",
             json={"authCode": auth_code},
-            headers={**headers, "app-token": self.s.cookies.get("app-token", "")},
+            headers={**headers, "app-token": self._cookie("app-token", self.vip_host)},
             timeout=self.timeout,
         ).json()
         tokens = (ex or {}).get("data") or {}
@@ -478,12 +611,12 @@ class JdyClient:
         start_url = item.get("url") or ""
         sep = "&" if "?" in start_url else "?"
         self.s.get(
-            VIP_HOST + start_url + f"{sep}buId={item.get('buId')}&isHangxin=false",
+            base + start_url + f"{sep}buId={item.get('buId')}&isHangxin=false",
             allow_redirects=False,
             timeout=self.timeout,
         )
         refreshed = self.s.post(
-            VIP_HOST + "/auth/refresh",
+            base + "/auth/refresh",
             json={"refresh_token": tokens["refresh_token"]},
             headers=headers,
             timeout=self.timeout,
@@ -492,7 +625,7 @@ class JdyClient:
         if not token:
             raise SessionError("刷新产品 token 失败", payload=refreshed)
         self.account_id = str(item.get("acctId"))
-        self._fi_base = f"{VIP_HOST}/jdy-fi/{self.account_id}"
+        self._fi_base = f"{base}/jdy-fi/{self.account_id}"
         self._fi_token = token
         self._fi_headers = headers
         self.init_data = self.fi("POST", "/sys/v1/init", {}) or {}
@@ -515,7 +648,10 @@ class JdyClient:
         try:
             data = resp.json()
         except ValueError:
-            raise BridgeError(f"账套接口返回非 JSON ({resp.status_code})")
+            detail = _html_digest(resp.text) or "无响应内容"
+            raise BridgeError(f"账套接口返回非 JSON（HTTP {resp.status_code}）：{detail}") from None
+        if not isinstance(data, dict):
+            raise BridgeError(f"账套接口返回格式异常：{str(data)[:120]}")
         if str(data.get("errcode")) != "0":
             raise BridgeError(data.get("description") or data.get("msg") or "账套接口错误", str(data.get("errcode")), data)
         return data.get("data")
@@ -659,7 +795,7 @@ class JdyClient:
         if not getattr(self, "_fi_base", None):
             raise SessionError("尚未进入账套，请先调用 open_account()")
         resp = self.s.get(
-            VIP_HOST + "/basedata/initParams",
+            self.vip_base + "/basedata/initParams",
             params={"m": "getSystemParams"},
             headers={**self._fi_headers, "app-token": self._fi_token},
             timeout=self.timeout,
@@ -753,5 +889,4 @@ class JdyClient:
             return False
         for c in data:
             self.s.cookies.set(c["name"], c["value"], domain=c.get("domain", ".jdy.com"), path=c.get("path", "/"))
-        return bool(self.s.cookies.get("jdySessionId"))
-
+        return bool(self._cookie("jdySessionId"))
