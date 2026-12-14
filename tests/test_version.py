@@ -418,7 +418,7 @@ class ManifestToolTest(unittest.TestCase):
         self.assertEqual(version.ssl_context().verify_mode, ssl.CERT_REQUIRED)
 
     def test_version_files_in_sync(self):
-        """版本号三处必须一致，否则发布出去的包与 tag 会对不上。"""
+        """版本号各处必须一致（含前端 lock），否则发布出去的包与 tag 会对不上。"""
         import re
         from fxy_bridge import __version__ as current
 
@@ -427,8 +427,12 @@ class ManifestToolTest(unittest.TestCase):
                               open(os.path.join(root, "pyproject.toml"), encoding="utf-8").read(),
                               re.M).group(1)
         package = json.load(open(os.path.join(root, "web", "package.json"), encoding="utf-8"))["version"]
+        lock = json.load(open(os.path.join(root, "web", "package-lock.json"), encoding="utf-8"))
         self.assertEqual(current, pyproject)
         self.assertEqual(current, package)
+        # lock 的顶层 version 与 packages[""].version 都要跟主版本一致，否则 npm ci 与前端元数据会漂
+        self.assertEqual(current, lock["version"])
+        self.assertEqual(current, (lock.get("packages") or {}).get("", {}).get("version"))
 
     def test_default_manifest_is_main_domain(self):
         self.assertEqual(version.DEFAULT_MANIFEST,
