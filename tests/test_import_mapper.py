@@ -266,6 +266,59 @@ class ImportMapperTest(unittest.TestCase):
         self.assertIsNone(payload.notice)
         self.assertEqual(payload.warnings, [])
 
+    def test_手动选择政府会计时也启用政府类别规则(self):
+        """standardAuto=false 手动选 GOVERNMENT：即使自动识别未命中，类别后缀规则也要生效。"""
+        accounts = [
+            dict(ACCOUNT_ROW, id="a1", number="1001", name="库存现金"),
+            dict(ACCOUNT_ROW, id="a2", number="4001", name="财政拨款收入", groupName="财政拨款收入"),
+            dict(ACCOUNT_ROW, id="a3", number="4602", name="投资收益", groupName="投资收益"),
+            dict(ACCOUNT_ROW, id="a4", number="5001", name="业务活动费用", groupName="业务活动费用"),
+        ]
+        # 科目类别不带「预算」、也没有预算科目：自动识别不是 GOVERNMENT
+        ledger = {
+            "accounts": accounts,
+            "acct_classes": [{"name": n} for n in ("资产", "负债", "净资产", "收入", "费用")],
+            "vouchers": [{"voucherNo": "记-1", "date": "2025-01-31", "explanation": "测试", "entries": [
+                {"accountName": "1001 库存现金", "dc": 1, "amount": "10"},
+                {"accountName": "4001 财政拨款收入", "dc": -1, "amount": "10"},
+            ]}],
+            "balances": [],
+            "info": {"PERIOD": "202501"},
+            "init": {},
+            "start_period": "202501",
+        }
+        payload = JdyAdapter().build_payload(ledger, {
+            "companyName": "某行政单位", "standardAuto": False, "accountStandard": "GOVERNMENT"})
+        self.assertEqual(payload.account_standard, "GOVERNMENT")
+        self.assertEqual(payload.to_push_body()["accountStandard"], "GOVERNMENT")
+        self.assertEqual({s["code"]: s["type"] for s in payload.subjects},
+                         {"1001": "流动资产", "4001": "收入", "4602": "收入", "5001": "费用"})
+        self.assertEqual(payload.notice, "已迁移财务会计，预算会计未迁移")
+        self.assertEqual(payload.warnings, [])
+        self.assertEqual(payload.skipped_voucher_nos, [])
+
+        # 对照：手动选非政府会计准则时，后缀规则仍不启用
+        non_gov_ledger = {
+            "accounts": [
+                dict(ACCOUNT_ROW, id="b1", number="1001", name="库存现金"),
+                dict(ACCOUNT_ROW, id="b2", number="6602", name="管理费用", groupName="期间费用"),
+                dict(ACCOUNT_ROW, id="b3", number="6051", name="其他收益", groupName="其他收益"),
+            ],
+            "acct_classes": [{"name": n} for n in ("资产", "负债", "所有者权益", "成本", "损益")],
+            "vouchers": ledger["vouchers"],
+            "balances": [],
+            "info": {"PERIOD": "202501"},
+            "init": {},
+            "start_period": "202501",
+        }
+        non_gov = JdyAdapter().build_payload(non_gov_ledger, {
+            "companyName": "某小企业", "standardAuto": False, "accountStandard": "SMALL_BUSINESS"})
+        self.assertEqual(non_gov.account_standard, "SMALL_BUSINESS")
+        self.assertEqual({s["code"]: s["type"] for s in non_gov.subjects},
+                         {"1001": "流动资产", "6602": "损益", "6051": "损益"})
+        self.assertIsNone(non_gov.notice)
+        self.assertEqual(non_gov.warnings, [])
+
     def test_科目现金流项目名(self):
         """科目行带出的现金流量项目名以英文键 cashFlowInName / cashFlowOutName 透传。"""
         row = dict(ACCOUNT_ROW, number="1001", name="库存现金",

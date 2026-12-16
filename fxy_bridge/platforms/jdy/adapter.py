@@ -427,18 +427,18 @@ class JdyAdapter(PlatformAdapter):
             {**(ledger.get("info") or {}), **(ledger.get("init") or {})},
             has_budget_subjects=bool(budget_subjects),
         )
-        if not government and detected == "GOVERNMENT":
-            # 科目类别里没带「预算」、但初始化参数等文本判定为政府会计时，同样启用政府会计类别规则
+        standard = detected if (opts.get("standardAuto") and detected) else (opts.get("accountStandard") or "SMALL_BUSINESS")
+        if not government and (detected == "GOVERNMENT" or standard == "GOVERNMENT"):
+            # 自动识别或用户手动选定政府会计准则时，均启用政府会计类别后缀规则（只重新清洗一次）
             government = True
             subjects = clean_subjects(accounts, class_name_by_id, government=True)
-        standard = detected if (opts.get("standardAuto") and detected) else (opts.get("accountStandard") or "SMALL_BUSINESS")
         start_period = str(ledger.get("start_period") or "")
         enable_date = f"{start_period[:4]}-{start_period[4:6]}-01" if len(start_period) == 6 else None
         # 政府会计只迁财务会计：结果提示 + 预算分录/凭证处理告警（客户端本地信息，不推送服务端）
         notice = None
         warnings: list[str] = []
         skipped: list[str] = []
-        if government or detected == "GOVERNMENT":
+        if government:
             skipped = list(dict.fromkeys(skipped_voucher_nos))
             total_entries = sum(len(r.get("entries") or []) for r in voucher_rows)
             dropped_entries = max(0, total_entries - len(vouchers))
