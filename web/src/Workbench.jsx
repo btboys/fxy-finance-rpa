@@ -22,6 +22,7 @@ const STANDARDS = [
   ["NONGOVERNMENTAL", "民间非营利组织会计制度"],
   ["FARMER", "农民专业合作社财务会计制度"],
   ["TRADE_UNION", "工会会计制度"],
+  ["GOVERNMENT", "政府会计制度（财务会计）"],
 ];
 
 const VAT_TYPES = [
@@ -50,13 +51,6 @@ function StatusCell({ st, onFailDetail }) {
     return (
       <span title={extra ? `已迁移：${extra}` : undefined}>
         <Tag tone="green" dot>成功</Tag>
-      </span>
-    );
-  }
-  if (st.state === "unsupported") {
-    return (
-      <span title={st.msg || "该账套暂不支持迁移"}>
-        <Tag tone="gray" dot>不支持</Tag>
       </span>
     );
   }
@@ -438,12 +432,11 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
     setRunning(true);
     let done = 0;
     let fail = 0;
-    let skip = 0;
     let aborted = null;
 
     for (let i = 0; i < picked.length; i += 1) {
       const a = picked[i];
-      setProgress({ cur: i + 1, total: picked.length, done, fail, skip });
+      setProgress({ cur: i + 1, total: picked.length, done, fail });
       setStatus((s) => ({ ...s, [a.acctId]: { state: "run" } }));
       try {
         const d = await api.importOne({
@@ -456,6 +449,8 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
         });
         if (d && d.standard) setRowStd((s) => ({ ...s, [a.acctId]: d.standard }));
         if (d && d.balanceWarning) message.warning(d.balanceWarning, 8);
+        if (d && d.notice) message.info(d.notice, 8);
+        if (d && Array.isArray(d.warnings)) d.warnings.forEach((w) => message.warning(w, 10));
         done += 1;
         setStatus((s) => ({ ...s, [a.acctId]: { state: "ok", invoices: (d && d.invoices) || 0, journals: (d && d.journals) || 0, assets: (d && d.assets) || 0 } }));
         // 已导入标记同步进列表：工具栏计数、名称旁 tag、勾选状态即时更新（不必等重新加载）
@@ -463,12 +458,6 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
         setSelected((ids) => ids.filter((id) => id !== a.acctId));
         refreshFailures();
       } catch (e) {
-        // 政府会计制度：已知不支持，标「不支持」而不是失败，也不计入失败数
-        if (e.code === "UNSUPPORTED_STANDARD") {
-          skip += 1;
-          setStatus((s) => ({ ...s, [a.acctId]: { state: "unsupported", msg: e.message } }));
-          continue;
-        }
         fail += 1;
         setStatus((s) => ({ ...s, [a.acctId]: { state: "fail", msg: e.message } }));
         refreshFailures();   // 失败记录由服务端落盘，这里只做刷新
@@ -480,7 +469,7 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
     }
 
     setRunning(false);
-    setProgress({ cur: picked.length, total: picked.length, done, fail, skip });
+    setProgress({ cur: picked.length, total: picked.length, done, fail });
 
     if (aborted) {
       setSess(null);
@@ -499,7 +488,7 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
       return;
     }
     message[fail ? "warning" : "success"](
-      `批量导入完成：成功 ${done} · 失败 ${fail}${skip ? ` · 不支持 ${skip}` : ""}`
+      `批量导入完成：成功 ${done} · 失败 ${fail}`
     );
   };
 
@@ -918,7 +907,6 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
             <>
               <span className="footer__progress">
                 进度 {progress.cur}/{progress.total} · 成功 {progress.done} · 失败 {progress.fail}
-                {progress.skip ? ` · 不支持 ${progress.skip}` : ""}
               </span>
               <span className="progressbar">
                 <span

@@ -19,6 +19,7 @@ from ...core.standard import detect_standard
 from ..base import LoginField, PlatformAdapter, PlatformMeta
 from .client import JdyClient
 from .mapper import (
+    budget_subject_codes,
     clean_asset_types,
     clean_assets,
     clean_balances,
@@ -27,11 +28,13 @@ from .mapper import (
     clean_journals,
     clean_subjects,
     clean_vouchers,
+    is_budget_group,
+    is_government_accounting,
     load_all_assets,
     load_all_invoices,
     load_all_journals,
     load_all_vouchers,
-    unsupported_reason,
+    residual_budget_vouchers,
 )
 
 
@@ -344,10 +347,7 @@ class JdyAdapter(PlatformAdapter):
         init = getattr(self.client, "init_data", None)
         accounts = _rows(self.client.fi("GET", "/bs/v1/account/list", params={"expand": "true"}))
         acct_classes = _rows(self.client.fi("GET", "/bs/v1/account-class"))
-        # 政府会计制度（财务会计 + 预算会计）没有对应准则，拉凭证前就拦下，避免白跑一遍再失败
-        reason = unsupported_reason(acct_classes, accounts)
-        if reason:
-            raise BridgeError(reason, "UNSUPPORTED_STANDARD")
+        # 政府会计制度（财务会计 + 预算会计）只迁移财务会计：预算科目/分录/期初在 build_payload 清洗
         ledger = {
             "info": info,
             "init": init if isinstance(init, dict) else {},
@@ -412,22 +412,49 @@ class JdyAdapter(PlatformAdapter):
         if not voucher_rows:
             raise BridgeError("该账套没有任何凭证，无需导入（可在纷析云直接新建空账套）", "EMPTY_VOUCHERS")
         class_name_by_id = {str(c.get("id")): str(c.get("name") or "") for c in ledger.get("aux_classes") or []}
+        acct_classes = ledger.get("acct_classes") or []
+        budget_subjects = [a for a in accounts if is_budget_group(a.get("groupName"))]
+        budget_codes = budget_subject_codes(accounts)
         subjects = clean_subjects(accounts, class_name_by_id)
-        vouchers = clean_vouchers(voucher_rows)
+        skipped_voucher_nos: list[str] = []
+        vouchers = clean_vouchers(voucher_rows, budget_codes, skipped_voucher_nos)
+        balances = clean_balances(ledger.get("balances") or [], budget_codes)
         # 会计准则匹配账套实际准则：类别名/编码/初始化参数识别，用户手动改过的行优先
         detected = detect_standard(
-            ledger.get("acct_classes") or [],
+            acct_classes,
             [s["code"] for s in subjects],
             {**(ledger.get("info") or {}), **(ledger.get("init") or {})},
+            has_budget_subjects=bool(budget_subjects),
         )
         standard = detected if (opts.get("standardAuto") and detected) else (opts.get("accountStandard") or "SMALL_BUSINESS")
         start_period = str(ledger.get("start_period") or "")
         enable_date = f"{start_period[:4]}-{start_period[4:6]}-01" if len(start_period) == 6 else None
+        # 政府会计只迁财务会计：结果提示 + 预算分录/凭证处理告警（客户端本地信息，不推送服务端）
+        notice = None
+        warnings: list[str] = []
+        skipped: list[str] = []
+        if is_government_accounting(acct_classes, accounts) or detected == "GOVERNMENT":
+            skipped = list(dict.fromkeys(skipped_voucher_nos))
+            total_entries = sum(len(r.get("entries") or []) for r in voucher_rows)
+            dropped_entries = max(0, total_entries - len(vouchers))
+            notice = "已迁移财务会计，预算会计未迁移"
+            detail = []
+            if budget_subjects:
+                detail.append(f"剔除预算科目 {len(budget_subjects)} 个")
+            if dropped_entries:
+                detail.append(f"剔除预算分录 {dropped_entries} 条")
+            if detail:
+                notice += "（" + "，".join(detail) + "）"
+            if skipped:
+                warnings.append("政府会计：以下凭证全部为预算分录，已跳过：" + "、".join(skipped))
+            residual = residual_budget_vouchers(vouchers, budget_codes)
+            if residual:
+                warnings.append("政府会计：清洗后仍有凭证引用预算科目，请核对：" + "、".join(residual))
         return ImportPayload(
             company_name=opts["companyName"],
             subjects=subjects,
             vouchers=vouchers,
-            balances=clean_balances(ledger.get("balances") or []),
+            balances=balances,
             vat_type=opts.get("vatType") or "SMALL_SCALE",
             account_standard=standard,
             enable_date=enable_date,
@@ -444,6 +471,9 @@ class JdyAdapter(PlatformAdapter):
                 ledger.get("asset_subject_map") or {},
                 str(ledger.get("asset_entry_period") or ""),
             ),
+            warnings=warnings,
+            notice=notice,
+            skipped_voucher_nos=skipped,
         )
 
     # ---------- 透传调试 ----------

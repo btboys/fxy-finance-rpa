@@ -504,14 +504,6 @@ def _import(h) -> None:
         })
         return
     except BridgeError as e:
-        if e.code == "UNSUPPORTED_STANDARD":
-            # 已知限制（政府会计制度），不是导入失败：不落失败记录，前端标「不支持」
-            h._json(HTTPStatus.EXPECTATION_FAILED, {
-                "error": str(e),
-                "code": e.code,
-                "unsupported": True,
-            })
-            return
         fail(HTTPStatus.BAD_GATEWAY, f"{meta['name']}数据拉取失败：{e}", e.code or "")
         return
     except Exception as e:  # noqa: BLE001 - 适配器异常统一 502，不断连接
@@ -534,13 +526,15 @@ def _import(h) -> None:
         fail(HTTPStatus.BAD_GATEWAY, f"连接纷析云失败：{e}")
         return
     failures.drop(pid, acct_id, "failure")
-    warning = _balance_warning(payload).get("balanceWarning")
-    if warning:
-        failures.record(pid, acct_id=acct_id, name=acct_name, message=warning,
+    balance_info = _balance_warning(payload)
+    balance_warning = balance_info.get("balanceWarning")
+    warning_messages = ([balance_warning] if balance_warning else []) + list(payload.warnings or [])
+    if warning_messages:
+        failures.record(pid, acct_id=acct_id, name=acct_name, message="；".join(warning_messages),
                         kind="warning")
     else:
         failures.drop(pid, acct_id, "warning")
-    h._json(HTTPStatus.OK, {
+    result = {
         "ok": True,
         "subjects": len(payload.subjects),
         "vouchers": len(payload.vouchers),
@@ -548,8 +542,13 @@ def _import(h) -> None:
         "journals": len(payload.journals),
         "assets": len(payload.assets),
         "standard": payload.account_standard,
-        **_balance_warning(payload),
-    })
+        **balance_info,
+        "warnings": list(payload.warnings or []),
+        "skippedVoucherNos": list(payload.skipped_voucher_nos or []),
+    }
+    if payload.notice:
+        result["notice"] = payload.notice
+    h._json(HTTPStatus.OK, result)
 
 
 def _balance_warning(payload) -> dict:

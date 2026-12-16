@@ -23,6 +23,10 @@ class ImportPayload:
     journals: list[dict] = field(default_factory=list)          # 日记账流水（可选）
     asset_types: list[dict] = field(default_factory=list)       # 资产类别（可选）
     assets: list[dict] = field(default_factory=list)            # 固定资产卡片（可选）
+    # ---- 以下为客户端导入结果信息，不随 to_push_body 推送服务端 ----
+    warnings: list[str] = field(default_factory=list)           # 清洗告警（如政府会计跳过整张预算凭证）
+    notice: str | None = None                                   # 业务提示（如政府会计仅迁移财务会计）
+    skipped_voucher_nos: list[str] = field(default_factory=list)  # 整张跳过的凭证字号（全部为预算分录）
 
     def to_push_body(self) -> dict:
         body = {

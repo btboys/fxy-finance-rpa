@@ -22,17 +22,26 @@ def infer_encoding(codes: list[str]) -> list[int]:
     return out
 
 
-def detect_standard(account_classes: list[dict], codes: list[str], extra: dict | None = None) -> str | None:
+def detect_standard(account_classes: list[dict], codes: list[str], extra: dict | None = None,
+                    has_budget_subjects: bool = False) -> str | None:
     """识别账套实际会计准则 -> 纷析云 AccountStandard 枚举名。
 
-    依据：初始化/系统参数中的候选字段文本 > 科目类别名特征 > 编码规则首段长度。
+    依据：政府会计结构特征（科目类别含「预算」/存在预算会计科目）> 初始化/系统参数中的候选
+    字段文本 > 科目类别名特征 > 编码规则首段长度。
+    政府会计制度（财务会计 + 预算会计）返回 GOVERNMENT（仅财务会计部分可迁移，
+    由导入侧清洗预算科目与预算分录）。
     识别不出返回 None，由调用方回退默认值。
     """
     extra = extra or {}
+    names = {str(c.get("name") or "") for c in account_classes}
+    if has_budget_subjects or any("预算" in n for n in names):
+        return "GOVERNMENT"
     for key in ("accountStandard", "acctStandard", "accountingStandard", "kjzd", "standard", "systemName"):
         text = str(extra.get(key) or "")
         if not text:
             continue
+        if "政府" in text or "GOVERNMENT" in text.upper():
+            return "GOVERNMENT"
         if "小企业" in text:
             return "SMALL_BUSINESS"
         if "农民" in text or "合作社" in text:
@@ -43,7 +52,6 @@ def detect_standard(account_classes: list[dict], codes: list[str], extra: dict |
             return "TRADE_UNION"
         if "企业" in text:
             return "BUSINESS"
-    names = {str(c.get("name") or "") for c in account_classes}
     has_net_assets = any("净资产" in n for n in names)
     if has_net_assets and any("支出" in n for n in names):
         return "TRADE_UNION"
