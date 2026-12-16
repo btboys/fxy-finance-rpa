@@ -635,8 +635,10 @@ def clean_assets(rows: list[dict], types: list[dict], depts: list[dict],
                  subject_number_by_id: dict, entry_period: str) -> list[dict]:
     """精斗云资产卡片行 -> 导入资产卡片字段（服务端复用 AssetsImportVo，英文键）。
 
-    迁移口径：录入期间 = 账套当前会计期间（CURPERIOD）月初，期初已折旧月份/累计折旧取
-    查询期间期初值（usagePeriods/deprService），之后由纷析云按月续提，不重不漏。
+    迁移口径：录入期间 = 账套当前会计期间（CURPERIOD）月初，累计折旧取查询期间期初的
+    deprService；期初已折旧月份按累计折旧折算（累计折旧/月折旧额，无累计折旧视为 0 期），
+    因为 usagePeriods 是精斗云按开始使用日期推算的应折旧期数、不是实提月份。
+    之后由纷析云按月续提，不重不漏。
     残值率按小数推送（服务端 setter 归一为百分数）；仅迁使用中（state=1）卡片。
     """
     if not entry_period or len(entry_period) != 6:
@@ -660,14 +662,23 @@ def clean_assets(rows: list[dict], types: list[dict], depts: list[dict],
         depr = subject_number_by_id.get(str(card.get("deprAcctId") or ""))
         if not fa or not depr:
             continue
-        use_month = int(_num(card.get("usagePeriods")))
+        usage_month = int(_num(card.get("usagePeriods")))
         life = int(_num(card.get("lifePeriods")))
         total_depr = _num(card.get("deprService"))
-        # 服务端校验：已折旧月份与累计折旧须同时为 0 或同时非 0
-        if (use_month > 0) != (total_depr > 0):
-            continue
+        per_dep = _num(card.get("perDepreciation"))
+        # usagePeriods 是精斗云按开始使用日期推算的「应折旧期数」，不是实际已折旧月份：
+        # 实测卡片可能 usagePeriods=7 却从未计提过折旧（deprService / perDepreciation 都为 0）。
+        # 已折旧月份以实际累计折旧为准：无累计折旧 → 0 期（按未折旧迁移，目标从当前期起提）；
+        # 有月折旧额 → 累计折旧 / 月折旧额；月折旧额为 0（已提完的旧卡）才回退 usagePeriods。
+        if total_depr <= 0:
+            use_month = 0
+        elif per_dep > 0:
+            use_month = max(1, int(round(total_depr / per_dep)))
+        else:
+            use_month = usage_month
+        # 已折旧月份不得超过预计使用月份（服务端剩余月份须 >= 0）
         if use_month > life:
-            continue
+            use_month = life
         vo = {
             "code": code,
             "name": name,

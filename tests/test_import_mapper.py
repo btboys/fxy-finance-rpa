@@ -403,17 +403,51 @@ class ModuleMapperTest(unittest.TestCase):
         # 停用卡片跳过
         stopped = dict(base, number="03", name="停用设备", beginDate="2022-01-01", state=2,
                        usagePeriods=10, deprService="1000", perDepreciation="100")
-        # 已折旧月份与累计折旧不同步跳过
-        inconsistent = dict(base, number="04", name="异常设备", beginDate="2022-01-01",
-                            usagePeriods=5, deprService="0", perDepreciation="100")
         # 无部门跳过
         no_dept = dict(base, number="05", name="无部门设备", beginDate="2022-01-01",
                        usagePeriods=5, deprService="500", perDepreciation="100", deptIds=[])
-        out = clean_assets([{"card": c} for c in (ytd, stopped, inconsistent, no_dept)],
+        out = clean_assets([{"card": c} for c in (ytd, stopped, no_dept)],
                            types, depts, smap, "202412")
         self.assertEqual(len(out), 1)
         self.assertEqual(out[0]["code"], "02")
         self.assertEqual(out[0]["yearTotalDepreciation"], 4937.68)
+
+    def test_资产卡片清洗_未计提卡片按未折旧迁移(self):
+        # 实测福清市天亦贸易 014：usagePeriods=7（按开始使用日期推算），但累计折旧/月折旧额都是 0，从未计提
+        types = [{"id": "t1", "number": "001"}]
+        depts = [{"id": "d1", "number": "06", "name": "生产部"}]
+        base = {"typeId": "t1", "state": 1, "lifePeriods": 48, "orgVal": "69800",
+                "salvageRate": "0.05", "faAcctId": "a1", "deprAcctId": "a2", "deptIds": ["d1"]}
+        card = dict(base, number="014", name="纯电动多用途乘用车", beginDate="2026-04-01",
+                    usagePeriods=7, deprService="0", perDepreciation="0")
+        out = clean_assets([{"card": card}], types, depts,
+                           {"a1": "1601", "a2": "1602"}, "202612")
+        self.assertEqual(len(out), 1)
+        vo = out[0]
+        self.assertEqual(vo["useMonth"], 0)              # 实际已折旧月份以累计折旧为准
+        self.assertEqual(vo["totalDepreciation"], 0.0)
+        self.assertEqual(vo["expectUseMonth"], 48)
+        self.assertEqual(vo["entryDate"], "2026-12-01")
+        self.assertEqual(vo["startDate"], "2026-04-01")
+
+    def test_资产卡片清洗_已折旧月份按累计折旧折算(self):
+        types = [{"id": "t1", "number": "001"}]
+        depts = [{"id": "d1", "number": "06", "name": "生产部"}]
+        base = {"typeId": "t1", "state": 1, "lifePeriods": 36, "orgVal": "8598",
+                "salvageRate": "0.05", "faAcctId": "a1", "deprAcctId": "a2", "deptIds": ["d1"]}
+        # 实测 013：使用 15 期、累计折旧 3403.35、月折旧 226.89 → 15 期
+        real = dict(base, number="013", name="vivo X 折叠屏手机", beginDate="2025-08-31",
+                    usagePeriods=15, deprService="3403.35", perDepreciation="226.89")
+        # 日期推算 10 期但实际只提了 5 期（累计 500 / 月折旧 100）→ 按实际 5 期
+        partial = dict(base, number="015", name="部分折旧设备", beginDate="2025-01-01",
+                       usagePeriods=10, deprService="500", perDepreciation="100")
+        # 已提完的旧卡：月折旧额回填为 0，回退 usagePeriods（= 预计使用月份）
+        done = dict(base, number="016", name="提完的旧设备", beginDate="2022-01-01",
+                    usagePeriods=36, deprService="8168.1", perDepreciation="0")
+        out = clean_assets([{"card": c} for c in (real, partial, done)],
+                           types, depts, {"a1": "1601", "a2": "1602"}, "202612")
+        got = {x["code"]: x["useMonth"] for x in out}
+        self.assertEqual(got, {"013": 15, "015": 5, "016": 36})
 
     def test_日记账拉取_过滤期初合成行(self):
         class FakeClient:
