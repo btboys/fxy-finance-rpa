@@ -34,7 +34,7 @@ from http import HTTPStatus
 
 import requests
 
-from ..core import failures, updater, version
+from ..core import failures, subject_codes, updater, version
 from ..core.errors import BridgeError, SessionError, TwoFactorRequired
 from ..fxy.client import FxyClient
 from ..platforms import registry
@@ -525,10 +525,17 @@ def _import(h) -> None:
     except Exception as e:  # noqa: BLE001
         fail(HTTPStatus.BAD_GATEWAY, f"{meta['name']}数据清洗失败：{type(e).__name__}: {e}")
         return
+    # 科目编码预检：空编码这类服务端必拒的数据本地就拦下，并列出科目名
+    problem = subject_codes.guard(payload.subjects)
+    if problem:
+        fail(HTTPStatus.BAD_GATEWAY, problem, "SUBJECT_CODE_INVALID")
+        return
     try:
         fxy.push(payload)
     except BridgeError as e:
-        fail(HTTPStatus.BAD_GATEWAY, str(e), e.code or "")
+        # 服务端只说「编码：112200,不符合格式：4-2-2-2」时补上科目名与处理建议
+        fail(HTTPStatus.BAD_GATEWAY,
+             subject_codes.enrich_push_error(str(e), payload.subjects), e.code or "")
         return
     except requests.RequestException as e:
         fail(HTTPStatus.BAD_GATEWAY, f"连接纷析云失败：{e}")
