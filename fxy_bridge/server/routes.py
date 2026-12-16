@@ -518,7 +518,7 @@ def _import(h) -> None:
         fail(HTTPStatus.BAD_GATEWAY, f"{meta['name']}数据清洗失败：{type(e).__name__}: {e}")
         return
     try:
-        fxy.push(payload)
+        push_result = fxy.push(payload)
     except BridgeError as e:
         fail(HTTPStatus.BAD_GATEWAY, str(e), e.code or "")
         return
@@ -528,7 +528,9 @@ def _import(h) -> None:
     failures.drop(pid, acct_id, "failure")
     balance_info = _balance_warning(payload)
     balance_warning = balance_info.get("balanceWarning")
-    warning_messages = ([balance_warning] if balance_warning else []) + list(payload.warnings or [])
+    payload_warnings = _clean_warnings(payload.warnings or [])
+    server_warnings = _push_warnings(push_result)
+    warning_messages = _clean_warnings([balance_warning], payload_warnings, server_warnings)
     if warning_messages:
         failures.record(pid, acct_id=acct_id, name=acct_name, message="；".join(warning_messages),
                         kind="warning")
@@ -543,12 +545,40 @@ def _import(h) -> None:
         "assets": len(payload.assets),
         "standard": payload.account_standard,
         **balance_info,
-        "warnings": list(payload.warnings or []),
+        "warnings": _clean_warnings(payload_warnings, server_warnings),
         "skippedVoucherNos": list(payload.skipped_voucher_nos or []),
     }
     if payload.notice:
         result["notice"] = payload.notice
     h._json(HTTPStatus.OK, result)
+
+
+def _clean_warnings(*groups) -> list[str]:
+    """合并告警并去空、去重，保留首次出现的顺序。"""
+    merged: list[str] = []
+    for group in groups:
+        if not group:
+            continue
+        items = [group] if isinstance(group, str) else group
+        for item in items:
+            text = "" if item is None else str(item).strip()
+            if text and text not in merged:
+                merged.append(text)
+    return merged
+
+
+def _push_warnings(push_result) -> list[str]:
+    """提取服务端导入结果中的 warnings（期初告警、现金流项目未匹配告警等）。
+
+    FxyClient.push 返回响应体的 data 字段（{"warnings": [...]}），
+    同时兼容直接传入完整响应（{"data": {"warnings": [...]}}）的情况。
+    """
+    if not isinstance(push_result, dict):
+        return []
+    raw = push_result.get("warnings")
+    if raw is None and isinstance(push_result.get("data"), dict):
+        raw = push_result["data"].get("warnings")
+    return _clean_warnings(raw)
 
 
 def _balance_warning(payload) -> dict:

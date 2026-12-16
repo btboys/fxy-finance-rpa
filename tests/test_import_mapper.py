@@ -137,8 +137,6 @@ class ImportMapperTest(unittest.TestCase):
         被当损益后触发「损益类科目期初余额必须为 0」，整账导入失败。
         """
         cases = {
-            "投资收益": "收入",  # 政府会计：不以「收入」结尾的收益类别
-            "其他收益": "收入",
             "农业资产": "非流动资产",
             "固定资产": "非流动资产",
             "无形资产": "非流动资产",
@@ -148,16 +146,51 @@ class ImportMapperTest(unittest.TestCase):
             "成本": "成本",
             "损益": "损益",
             "未知类别": "损益",
+            "收入": "收入",
+            "费用": "费用",
+            "支出": "支出",
+            "净资产": "净资产",
+        }
+        for raw, expected in cases.items():
+            self.assertEqual(subject_group(raw), expected, f"{raw}（非政府会计）")
+
+    def test_政府会计类别后缀规则仅政府会计生效(self):
+        """后缀规则与投资收益/其他收益仅在 government=True 时启用。
+
+        回归（山东问云小企业账套）：期间费用(65)/营业收入(4)/其他收益(10) 以前落「损益」，
+        若全局生效会落成费用/收入，导致新建子科目类型错误、小企业期末结转漏科目。
+        """
+        non_gov = {
+            "期间费用": "损益",
+            "营业收入": "损益",
+            "其他收益": "损益",
+            "投资收益": "损益",
+            "财政拨款收入": "损益",
+            "业务活动费用": "损益",
+        }
+        for raw, expected in non_gov.items():
+            self.assertEqual(subject_group(raw), expected, f"{raw}（默认非政府会计）")
+            self.assertEqual(subject_group(raw, government=False), expected, f"{raw}（显式非政府会计）")
+        # clean_subjects 默认 government=False：小企业账套类别保持原口径
+        row = dict(ACCOUNT_ROW, number="6602", name="管理费用", groupName="期间费用")
+        self.assertEqual(clean_subjects([row], {})[0]["type"], "损益")
+        self.assertEqual(clean_subjects([row], {}, government=True)[0]["type"], "费用")
+
+        gov = {
+            "期间费用": "费用",
+            "营业收入": "收入",
+            "其他收益": "收入",
+            "投资收益": "收入",
             "财政拨款收入": "收入",
             "事业收入": "收入",
             "业务活动费用": "费用",
             "单位管理费用": "费用",
             "事业支出": "支出",
             "净资产": "净资产",
-            "预算收入": "损益",  # 预算类别不迁移，防御性兜底不当成收入
+            "预算收入": "损益",  # 预算类别不迁移，政府会计下兜底仍不当成收入
         }
-        for raw, expected in cases.items():
-            self.assertEqual(subject_group(raw), expected, raw)
+        for raw, expected in gov.items():
+            self.assertEqual(subject_group(raw, government=True), expected, f"{raw}（政府会计）")
 
     def test_科目类别归一后写入清洗结果(self):
         row = dict(ACCOUNT_ROW, number="142001", name="枫树", groupName="农业资产")
@@ -198,13 +231,40 @@ class ImportMapperTest(unittest.TestCase):
             dict(ACCOUNT_ROW, id="a6", number="7001", name="行政支出", groupName="预算支出"),
             dict(ACCOUNT_ROW, id="a7", number="8001", name="资金结存", groupName="预算结余"),
         ]
-        out = clean_subjects(rows, {})
+        out = clean_subjects(rows, {}, government=True)
         self.assertEqual([s["code"] for s in out], ["1001", "4001", "5001", "3001"])
         types = {s["code"]: s["type"] for s in out}
         self.assertEqual(types["4001"], "收入")
         self.assertEqual(types["5001"], "费用")
         self.assertEqual(types["3001"], "净资产")
         self.assertEqual(budget_subject_codes(rows), {"6001", "7001", "8001"})
+
+    def test_非政府账套类别不启用政府会计后缀规则(self):
+        """adapter 仅在识别为政府会计时启用后缀规则；小企业期间费用仍为损益。"""
+        accounts = [
+            dict(ACCOUNT_ROW, id="a1", number="1001", name="库存现金"),
+            dict(ACCOUNT_ROW, id="a2", number="6602", name="管理费用", groupName="期间费用"),
+            dict(ACCOUNT_ROW, id="a3", number="6051", name="其他收益", groupName="其他收益"),
+        ]
+        ledger = {
+            "accounts": accounts,
+            "acct_classes": [{"name": n} for n in ("资产", "负债", "所有者权益", "成本", "损益")],
+            "vouchers": [{"voucherNo": "记-1", "date": "2025-01-31", "explanation": "测试", "entries": [
+                {"accountName": "6602 管理费用", "dc": 1, "amount": "10"},
+                {"accountName": "1001 库存现金", "dc": -1, "amount": "10"},
+            ]}],
+            "balances": [],
+            "info": {"PERIOD": "202501"},
+            "init": {},
+            "start_period": "202501",
+        }
+        payload = JdyAdapter().build_payload(ledger, {
+            "companyName": "某小企业", "standardAuto": True, "accountStandard": "SMALL_BUSINESS"})
+        self.assertEqual(payload.account_standard, "SMALL_BUSINESS")
+        types = {s["code"]: s["type"] for s in payload.subjects}
+        self.assertEqual(types, {"1001": "流动资产", "6602": "损益", "6051": "损益"})
+        self.assertIsNone(payload.notice)
+        self.assertEqual(payload.warnings, [])
 
     def test_科目现金流项目名(self):
         """科目行带出的现金流量项目名以英文键 cashFlowInName / cashFlowOutName 透传。"""
@@ -291,6 +351,7 @@ class ImportMapperTest(unittest.TestCase):
             dict(ACCOUNT_ROW, id="a4", number="3001", name="累计盈余", groupName="净资产"),
             dict(ACCOUNT_ROW, id="a5", number="6001", name="财政拨款预算收入", groupName="预算收入"),
             dict(ACCOUNT_ROW, id="a6", number="8001", name="资金结存", groupName="预算结余"),
+            dict(ACCOUNT_ROW, id="a7", number="4602", name="投资收益", groupName="投资收益"),
         ]
         voucher_rows = [
             {"voucherNo": "记-1", "date": "2025-01-31", "explanation": "混合", "entries": [
@@ -323,10 +384,11 @@ class ImportMapperTest(unittest.TestCase):
             "companyName": "某行政单位", "standardAuto": True,
             "accountStandard": "SMALL_BUSINESS", "vatType": "SMALL_SCALE"})
         self.assertEqual(payload.account_standard, "GOVERNMENT")
-        self.assertEqual([s["code"] for s in payload.subjects], ["1001", "4001", "5001", "3001"])
+        self.assertEqual([s["code"] for s in payload.subjects], ["1001", "4001", "5001", "3001", "4602"])
         self.assertEqual(payload.subjects[0]["cashFlowInName"], "收到的现金")
         self.assertEqual(payload.subjects[0]["cashFlowOutName"], "支付的现金")
-        self.assertEqual({s["type"] for s in payload.subjects}, {"流动资产", "收入", "费用", "净资产"})
+        self.assertEqual({s["code"]: s["type"] for s in payload.subjects},
+                         {"1001": "流动资产", "4001": "收入", "5001": "费用", "3001": "净资产", "4602": "收入"})
         self.assertEqual(len(payload.vouchers), 2)
         self.assertEqual([v["科目"] for v in payload.vouchers], ["1001 库存现金", "4001 财政拨款收入"])
         self.assertEqual([b["code"] for b in payload.balances], ["1001"])

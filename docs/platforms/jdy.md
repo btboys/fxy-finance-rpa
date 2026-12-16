@@ -317,6 +317,22 @@ app-token: <token>
 
 `level` 决定缩进；`detail=false` 表示该科目有下级；`itemClassId>0` 或 `*Enabled` 表示启用辅助核算。
 
+### 4.1 政府会计（仅迁移财务会计）
+
+政府会计账套（科目类别含「预算」或存在 `groupName` 以「预算」开头的科目）识别为
+`GOVERNMENT`（政府会计制度（财务会计）），不再标记为不支持。迁移口径：
+
+- **只迁财务会计**：`clean_subjects` 剔除 `groupName` 以「预算」开头的预算科目；
+  `clean_vouchers` 按分录 `accountName` 的科目编码对应科目表判断，逐条丢弃预算分录、保留财务会计分录，
+  整张凭证全部为预算分录时跳过整张并把凭证字号记入 `skippedVoucherNos` 与 `warnings`；
+  `clean_balances` 跳过预算科目的期初行（含嵌套 `child`）。
+- **类别归一**：`净资产` 等原有精确别名不变；仅政府会计启用后缀规则——
+  非预算「…收入」/「投资收益」/「其他收益」→ `收入`，「…费用」→ `费用`，「…支出」→ `支出`。
+  其他准则（如小企业 `期间费用`/`营业收入`/`其他收益`）仍按原口径归 `损益`。
+- **科目现金流项目名**：科目行的 `cashFlowInName` / `cashFlowOutName`（现金流量流入/流出项目名）
+  清洗后以英文键 `cashFlowInName` / `cashFlowOutName` 随科目推送（空值不写）。
+  服务端**仅 `GOVERNMENT` 准则生效**，其他准则忽略该字段、保持模板原有现金流对照不变。
+
 ---
 
 ## 5. 凭证列表
@@ -559,6 +575,13 @@ POST /ca/v1/journal-list
 导入桥接（平台无关）：`POST /api/fxy/login` 授权纷析云账号后，`POST /api/import`
 `{"platform":"jdy","acctId","companyName","vatType","accountStandard","standardAuto"}`
 在客户端本地拉取+清洗，push 到纷析云 `/sync/jdy/push`。详见 [ARCHITECTURE.md](../ARCHITECTURE.md)。
+导入成功响应返回 `{ok, subjects, vouchers, invoices, journals, assets, standard, ...}`，另含：
+`notice`（业务提示；政府会计为「已迁移财务会计，预算会计未迁移（剔除预算科目 N 个，剔除预算分录 M 条）」）、
+`warnings`（清洗告警列表，如「以下凭证全部为预算分录，已跳过：记-2」「清洗后仍有凭证引用预算科目，请核对：…」；服务端 `/sync/jdy/push` 响应 `data.warnings` 里的期初告警（如政府会计 3301/3302 期初非零）与现金流项目名未匹配告警也会合并进来并落盘）、
+`skippedVoucherNos`（整张跳过的预算凭证字号列表，字号已归一为「字-编号」）；
+`notice` / `warnings` / `skippedVoucherNos` 为客户端本地结果字段，不随 push 推送服务端。
+`warnings` 与期初借贷不平的 `balanceWarning` 会合并写入本地 `kind=warning` 告警记录。
+政府会计导入只包含财务会计的科目、凭证与期初（预算科目/分录/期初已剔除）。
 push 契约支持可选 `balances`（期初余额）、`enableDate`（启用日期）、`invoices`（发票）、
 `cashierAccounts`（出纳账户）、`journals`（日记账流水）、`assetTypes`（资产类别）与 `assets`（资产卡片）；
 精斗云客户端取 finance/balance **启用前期初**随导入推送，

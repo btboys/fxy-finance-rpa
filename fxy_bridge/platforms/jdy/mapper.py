@@ -87,18 +87,17 @@ _GROUP_ALIASES = {
     "费用": "费用",
     "支出": "支出",
     "净资产": "净资产",
-    # 精斗云政府会计的类别名：投资收益/其他收益 不以「收入」结尾，需显式归收入
-    "投资收益": "收入",
-    "其他收益": "收入",
 }
 
 
-def subject_group(group_name: str) -> str:
+def subject_group(group_name: str, government: bool = False) -> str:
     """科目类别归一：精斗云各类准则的 groupName -> 服务端可识别口径（未知类别按损益）。
 
-    政府会计（财务会计）的收入/费用类别可能带具体名称（如「财政拨款收入」「业务活动费用」）：
-    非预算类别以「收入」结尾归「收入」，以「费用」/「支出」结尾分别归「费用」/「支出」；
-    「净资产」等已有映射保持不变。预算类别不迁移，兜底按损益处理。
+    精确别名（收入/费用/支出/净资产/农业资产 等）对所有准则生效。
+    仅政府会计（government=True）额外启用后缀规则：非预算类别以「收入」结尾、
+    「投资收益」/「其他收益」归「收入」，以「费用」/「支出」结尾分别归「费用」/「支出」；
+    其他准则（如小企业「期间费用」「营业收入」「其他收益」）保持原口径归「损益」，
+    避免新建子科目类型与期末结转口径被改变。预算类别不迁移，兜底按损益处理。
     """
     name = str(group_name or "").strip()
     if not name:
@@ -108,12 +107,13 @@ def subject_group(group_name: str) -> str:
         return mapped
     if name.startswith("预算"):
         return "损益"
-    if name.endswith("收入"):
-        return "收入"
-    if name.endswith("费用"):
-        return "费用"
-    if name.endswith("支出"):
-        return "支出"
+    if government:
+        if name.endswith("收入") or name in ("投资收益", "其他收益"):
+            return "收入"
+        if name.endswith("费用"):
+            return "费用"
+        if name.endswith("支出"):
+            return "支出"
     return "损益"
 
 
@@ -147,10 +147,12 @@ def budget_subject_codes(accounts: list[dict]) -> set[str]:
     return codes
 
 
-def clean_subjects(accounts: list[dict], class_name_by_id: dict[str, str]) -> list[dict]:
+def clean_subjects(accounts: list[dict], class_name_by_id: dict[str, str],
+                   government: bool = False) -> list[dict]:
     """科目行 -> 导入科目字段。class_name_by_id：辅助核算类别 id -> 名称。
 
     政府会计账套只迁移财务会计：groupName 以「预算」开头的预算会计科目直接剔除。
+    government：是否政府会计账套，传给 subject_group 启用政府会计专用类别后缀规则。
     科目行带出的现金流量项目名（cashFlowInName / cashFlowOutName）透传给服务端做现金流对照。
     """
     out = []
@@ -160,7 +162,7 @@ def clean_subjects(accounts: list[dict], class_name_by_id: dict[str, str]) -> li
         vo = {
             "code": str(row.get("number") or "").strip(),
             "name": str(row.get("name") or "").strip(),
-            "type": subject_group(row.get("groupName")),
+            "type": subject_group(row.get("groupName"), government=government),
             "balanceDirection": str(row.get("dcType") or "").strip(),
         }
         aux_names = _aux_categories(row, class_name_by_id)
