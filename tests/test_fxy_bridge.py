@@ -157,13 +157,22 @@ class FakeJdyClient:
 
 class FakeJdyAdapter(JdyAdapter):
     """注册表替身：仅替换上游 HTTP 客户端，适配器编排逻辑走真实代码。"""
+    extra_warnings = []
 
     def __init__(self):
         super().__init__()
         self.client = FakeJdyClient()
 
+    def build_payload(self, ledger, opts):
+        payload = super().build_payload(ledger, opts)
+        if FakeJdyAdapter.extra_warnings:
+            payload.warnings = list(payload.warnings or []) + list(FakeJdyAdapter.extra_warnings)
+        return payload
+
 
 class FakeFxy(BaseHTTPRequestHandler):
+    push_data = None
+
     def log_message(self, *a):
         pass
 
@@ -192,7 +201,10 @@ class FakeFxy(BaseHTTPRequestHandler):
         body = json.loads(raw or b"{}")
         if self.path == "/sync/jdy/push":
             PUSHED.append(body)
-            self._json({"success": True})
+            response = {"success": True}
+            if FakeFxy.push_data is not None:
+                response["data"] = FakeFxy.push_data
+            self._json(response)
         else:
             self._json({"success": False, "msg": "not found"})
 
@@ -395,6 +407,40 @@ class FxyBridgeTest(unittest.TestCase):
         self.assertGreaterEqual(s.post(base + "/api/failures/jdy/clear", json={}).json()["cleared"], 1)
         self.assertEqual(s.get(base + "/api/failures/jdy").json()["failures"], [])
 
+    def test_导入结果合并服务端与本地告警(self):
+        s = requests.Session()
+        base = self.app_base
+        s.post(base + "/api/platforms/jdy/login", json={"account": "jdy-user", "password": "jdy-pwd"})
+        s.post(base + "/api/fxy/login", json={
+            "baseUrl": self.fxy_base, "mobile": "13800000000", "password": "pwd"})
+        s.post(base + "/api/failures/jdy/clear", json={})
+        FakeFxy.push_data = {"warnings": ["  服务端告警：现金流项目未匹配  ", "", None]}
+        FakeJdyAdapter.extra_warnings = ["客户端告警：跳过预算凭证"]
+        try:
+            r = s.post(base + "/api/import", json={
+                "platform": "jdy", "acctId": "9001", "companyName": "账套A"})
+            self.assertEqual(r.status_code, 200, r.text)
+            body = r.json()
+            self.assertEqual(body["warnings"], [
+                "客户端告警：跳过预算凭证",
+                "服务端告警：现金流项目未匹配",
+            ])
+            issues = s.get(base + "/api/failures/jdy").json()
+            self.assertEqual(len(issues["warnings"]), 1)
+            self.assertIn("客户端告警：跳过预算凭证", issues["warnings"][0]["msg"])
+            self.assertIn("服务端告警：现金流项目未匹配", issues["warnings"][0]["msg"])
+
+            # 服务端未返回 data（无告警）时仍保留客户端 payload.warnings 并去空
+            FakeFxy.push_data = None
+            s.post(base + "/api/failures/jdy/clear", json={})
+            r = s.post(base + "/api/import", json={
+                "platform": "jdy", "acctId": "9001", "companyName": "账套A"})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(r.json()["warnings"], ["客户端告警：跳过预算凭证"])
+        finally:
+            FakeFxy.push_data = None
+            FakeJdyAdapter.extra_warnings = []
+
     def test_扫码登录(self):
         s = requests.Session()
         base = self.app_base
@@ -452,6 +498,21 @@ class VoucherNoTest(unittest.TestCase):
         self.assertEqual(_voucher_no("记-果汁-12"), "记果汁-12")
         self.assertEqual(_voucher_no("1"), "记-1")
         self.assertEqual(_voucher_no(""), "")
+
+
+class PushWarningsTest(unittest.TestCase):
+    """服务端导入告警提取：兼容 FxyClient.push 返回 data 与完整响应两种形状。"""
+
+    def test_解析服务端告警与去空(self):
+        from fxy_bridge.server.routes import _clean_warnings, _push_warnings
+
+        self.assertEqual(_push_warnings({"warnings": [" 告警A ", "", None]}), ["告警A"])
+        self.assertEqual(_push_warnings({"data": {"warnings": ["告警B"]}}), ["告警B"])
+        self.assertEqual(_push_warnings({"warnings": "告警C"}), ["告警C"])
+        self.assertEqual(_push_warnings(None), [])
+        self.assertEqual(_push_warnings({"data": None}), [])
+        self.assertEqual(_clean_warnings(["x", " ", None], ["x", "y"]), ["x", "y"])
+        self.assertEqual(_clean_warnings([None], [], None), [])
 
 
 if __name__ == "__main__":

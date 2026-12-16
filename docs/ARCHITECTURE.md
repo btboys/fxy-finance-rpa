@@ -39,6 +39,9 @@ Infrastructure   fxy_bridge/platforms/jdy/*（精斗云 HTTP 客户端/清洗）
 `companyName / vatType / accountStandard / subjects / vouchers / balances（期初，可选）/ enableDate（来源账套启用日期，可选）`。
 新平台不得改动该口径。凭证键名为服务端 `VoucherJdyImportVo` 的 @Alias 中文口径；科目/期初用英文字段名。
 凭证查询范围统一为「来源账套启用期间 → 当前月份+3」，覆盖未结账期间凭证。
+`ImportPayload` 另含**客户端本地结果字段**：`warnings`（清洗告警列表）、`notice`（业务提示，如政府会计
+「已迁移财务会计，预算会计未迁移」）、`skipped_voucher_nos`（整张跳过的凭证字号，HTTP 返回为 `skippedVoucherNos`）。
+三者**不进入 `to_push_body()`、不推送服务端**，仅用于本地导入结果与告警落盘展示。
 
 ## 新平台接入指南
 

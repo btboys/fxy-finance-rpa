@@ -90,39 +90,79 @@ _GROUP_ALIASES = {
 }
 
 
-def subject_group(group_name: str) -> str:
-    """科目类别归一：精斗云各类准则的 groupName -> 服务端可识别口径（未知类别按损益）。"""
+def subject_group(group_name: str, government: bool = False) -> str:
+    """科目类别归一：精斗云各类准则的 groupName -> 服务端可识别口径（未知类别按损益）。
+
+    精确别名（收入/费用/支出/净资产/农业资产 等）对所有准则生效。
+    仅政府会计（government=True）额外启用后缀规则：非预算类别以「收入」结尾、
+    「投资收益」/「其他收益」归「收入」，以「费用」/「支出」结尾分别归「费用」/「支出」；
+    其他准则（如小企业「期间费用」「营业收入」「其他收益」）保持原口径归「损益」，
+    避免新建子科目类型与期末结转口径被改变。预算类别不迁移，兜底按损益处理。
+    """
     name = str(group_name or "").strip()
     if not name:
         return "损益"
-    return _GROUP_ALIASES.get(name, "损益")
+    mapped = _GROUP_ALIASES.get(name)
+    if mapped:
+        return mapped
+    if name.startswith("预算"):
+        return "损益"
+    if government:
+        if name.endswith("收入") or name in ("投资收益", "其他收益"):
+            return "收入"
+        if name.endswith("费用"):
+            return "费用"
+        if name.endswith("支出"):
+            return "支出"
+    return "损益"
 
 
-def unsupported_reason(acct_classes: list[dict], accounts: list[dict]) -> str | None:
-    """政府会计制度账套暂不支持迁移，返回原因（可迁移则返回 None）。
+def is_budget_group(group_name) -> bool:
+    """科目类别 groupName 是否属于预算会计（预算收入/预算支出/预算结余等）。"""
+    return str(group_name or "").strip().startswith("预算")
 
-    判据：科目类别里出现「预算」，或存在预算会计科目（预算收入/预算支出/预算结余）。
-    政府会计是「财务会计 + 预算会计」双分录，纷析云没有对应准则：预算会计科目无处安放，
-    净资产/收入/费用也只能被并进损益，迁过去报表口径会失真，故直接标记为不支持。
+
+def is_government_accounting(acct_classes: list[dict], accounts: list[dict]) -> bool:
+    """是否政府会计制度账套：科目类别含「预算」，或存在预算会计科目。
+
+    精斗云政府会计账套（如「福建省福清市公证处」）科目类别为 资产/负债/净资产/收入/费用/预算。
+    政府会计只迁移财务会计：预算科目不建、预算分录逐条丢弃、预算期初跳过，
+    由 adapter 在清洗阶段完成过滤。
     """
-    class_names = {str(c.get("name") or "").strip() for c in acct_classes or []}
-    if "预算" in class_names:
-        return "该账套使用政府会计制度（财务会计 + 预算会计），暂不支持迁移"
-    budget_subjects = [a for a in accounts or [] if str(a.get("groupName") or "").startswith("预算")]
-    if budget_subjects:
-        return (f"该账套使用政府会计制度（含 {len(budget_subjects)} 个预算会计科目），"
-                "暂不支持迁移")
-    return None
+    for item in acct_classes or []:
+        if isinstance(item, dict) and "预算" in str(item.get("name") or ""):
+            return True
+    return any(isinstance(a, dict) and is_budget_group(a.get("groupName")) for a in accounts or [])
 
 
-def clean_subjects(accounts: list[dict], class_name_by_id: dict[str, str]) -> list[dict]:
-    """科目行 -> 导入科目字段。class_name_by_id：辅助核算类别 id -> 名称。"""
+def budget_subject_codes(accounts: list[dict]) -> set[str]:
+    """预算会计科目编码集合（按科目表 groupName 以「预算」开头判定），用于过滤预算分录与预算期初。"""
+    codes = set()
+    for row in accounts or []:
+        if not isinstance(row, dict) or not is_budget_group(row.get("groupName")):
+            continue
+        code = str(row.get("number") or "").strip()
+        if code:
+            codes.add(code)
+    return codes
+
+
+def clean_subjects(accounts: list[dict], class_name_by_id: dict[str, str],
+                   government: bool = False) -> list[dict]:
+    """科目行 -> 导入科目字段。class_name_by_id：辅助核算类别 id -> 名称。
+
+    政府会计账套只迁移财务会计：groupName 以「预算」开头的预算会计科目直接剔除。
+    government：是否政府会计账套，传给 subject_group 启用政府会计专用类别后缀规则。
+    科目行带出的现金流量项目名（cashFlowInName / cashFlowOutName）透传给服务端做现金流对照。
+    """
     out = []
     for row in accounts:
+        if is_budget_group(row.get("groupName")):
+            continue
         vo = {
             "code": str(row.get("number") or "").strip(),
             "name": str(row.get("name") or "").strip(),
-            "type": subject_group(row.get("groupName")),
+            "type": subject_group(row.get("groupName"), government=government),
             "balanceDirection": str(row.get("dcType") or "").strip(),
         }
         aux_names = _aux_categories(row, class_name_by_id)
@@ -141,6 +181,12 @@ def clean_subjects(accounts: list[dict], class_name_by_id: dict[str, str]) -> li
                 vo["unit"] = unit
         if row.get("cash") is True:
             vo["cash"] = "是"
+        cash_flow_in = str(row.get("cashFlowInName") or "").strip()
+        if cash_flow_in:
+            vo["cashFlowInName"] = cash_flow_in
+        cash_flow_out = str(row.get("cashFlowOutName") or "").strip()
+        if cash_flow_out:
+            vo["cashFlowOutName"] = cash_flow_out
         out.append(vo)
     return out
 
@@ -155,7 +201,21 @@ def _number(value) -> float | None:
         return None
 
 
-def clean_vouchers(rows: list[dict]) -> list[dict]:
+def voucher_subject_code(account_name) -> str:
+    """分录 accountName -> 科目编码。
+
+    精斗云分录科目形如「1902_02_01_01_01_001_001_0001 测试科目_辅助…」或「6001 主营业务收入」：
+    取首个空格前的编码段，再去掉首个「_」之后的辅助核算编码。
+    """
+    text = str(account_name or "").strip()
+    if not text:
+        return ""
+    head = text.split(None, 1)[0]
+    return head.split("_", 1)[0].strip()
+
+
+def clean_vouchers(rows: list[dict], budget_codes=None,
+                   skipped_voucher_nos: list[str] | None = None) -> list[dict]:
     """凭证行（含 entries 分录）-> 每分录一行的导入凭证字段。
 
     键名用服务端 VoucherJdyImportVo 的 @Alias 中文口径（hutool 按别名反序列化，
@@ -168,10 +228,24 @@ def clean_vouchers(rows: list[dict]) -> list[dict]:
     摘要必须取分录自身的 explanation：精斗云一张凭证的各行摘要可以互不相同（实测进销存生成的凭证，
     应收账款行是「存货名+编码」，损益行是多行存货拼接的长文本），整单 explanation 只是首行摘要，
     逐行沿用会把每行摘要都写成同一句。
+
+    政府会计只迁移财务会计：传入 budget_codes（预算会计科目编码集合）时，按分录 accountName
+    的科目编码判断并逐条丢弃预算分录、保留财务会计分录；若某张凭证全部为预算分录则跳过整张，
+    凭证字号追加到 skipped_voucher_nos（如调用方传入列表）。
     """
+    budget = {str(code).strip() for code in (budget_codes or ()) if str(code).strip()}
     out = []
     for row in rows:
-        for entry in row.get("entries") or []:
+        entries = row.get("entries") or []
+        if budget:
+            kept = [e for e in entries
+                    if voucher_subject_code(e.get("accountName")) not in budget]
+            if len(kept) < len(entries) and not kept:
+                if skipped_voucher_nos is not None:
+                    skipped_voucher_nos.append(_voucher_no(row.get("voucherNo")))
+                continue
+            entries = kept
+        for entry in entries:
             vo = {
                 "凭证字号": _voucher_no(row.get("voucherNo")),
                 "日期": row.get("date"),
@@ -205,6 +279,20 @@ def clean_vouchers(rows: list[dict]) -> list[dict]:
     return out
 
 
+def residual_budget_vouchers(vouchers: list[dict], budget_codes) -> list[str]:
+    """清洗后的凭证行里仍引用预算科目的凭证字号（同步校验用，正常应为空）。"""
+    budget = {str(code).strip() for code in (budget_codes or ()) if str(code).strip()}
+    if not budget:
+        return []
+    found = []
+    for vo in vouchers or []:
+        if voucher_subject_code(vo.get("科目")) in budget:
+            no = str(vo.get("凭证字号") or "")
+            if no not in found:
+                found.append(no)
+    return found
+
+
 def load_all_vouchers(client, to_period: str, from_period: str = "200001", page_size: int = 50) -> list[dict]:
     """翻页拉取全量凭证（客户端本地执行）。"""
     all_rows, page, total_page = [], 1, 1
@@ -236,15 +324,21 @@ def _leaf_balance_rows(rows: list[dict]):
             yield row
 
 
-def clean_balances(rows: list[dict]) -> list[dict]:
+def clean_balances(rows: list[dict], budget_codes=None) -> list[dict]:
     """精斗云财务初始余额行 -> 导入期初字段（服务端 BalanceInitiaJdyImportVo，英文键）。
 
     finance/balance 返回启用前期初（行内 yearPeriod 即账套启用期间），与全量凭证配合不重复计算。
     递归展开 child 取末级科目级（itemId=0）非零行；辅助核算维度期初暂不展开。
+    政府会计只迁移财务会计：编码属于预算科目的期初行跳过。
     """
+    budget = {str(code).strip() for code in (budget_codes or ()) if str(code).strip()}
     out = []
     for row in _leaf_balance_rows(rows):
         if str(row.get("itemId") or "0") != "0":
+            continue
+        if is_budget_group(row.get("groupName")):
+            continue
+        if budget and str(row.get("number") or "").strip() in budget:
             continue
         begin = _num(row.get("beginBalance"))
         ytd_debit = _num(row.get("ytdDebit"))

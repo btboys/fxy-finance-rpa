@@ -2,7 +2,9 @@
 import unittest
 
 from fxy_bridge.core.standard import detect_standard, infer_encoding
+from fxy_bridge.platforms.jdy.adapter import JdyAdapter
 from fxy_bridge.platforms.jdy.mapper import (
+    budget_subject_codes,
     clean_asset_types,
     clean_assets,
     clean_balances,
@@ -11,9 +13,10 @@ from fxy_bridge.platforms.jdy.mapper import (
     clean_journals,
     clean_subjects,
     clean_vouchers,
+    is_government_accounting,
     load_all_journals,
+    residual_budget_vouchers,
     subject_group,
-    unsupported_reason,
 )
 
 ACCOUNT_ROW = {
@@ -143,27 +146,315 @@ class ImportMapperTest(unittest.TestCase):
             "成本": "成本",
             "损益": "损益",
             "未知类别": "损益",
+            "收入": "收入",
+            "费用": "费用",
+            "支出": "支出",
+            "净资产": "净资产",
         }
         for raw, expected in cases.items():
-            self.assertEqual(subject_group(raw), expected, raw)
+            self.assertEqual(subject_group(raw), expected, f"{raw}（非政府会计）")
+
+    def test_政府会计类别后缀规则仅政府会计生效(self):
+        """后缀规则与投资收益/其他收益仅在 government=True 时启用。
+
+        回归（山东问云小企业账套）：期间费用(65)/营业收入(4)/其他收益(10) 以前落「损益」，
+        若全局生效会落成费用/收入，导致新建子科目类型错误、小企业期末结转漏科目。
+        """
+        non_gov = {
+            "期间费用": "损益",
+            "营业收入": "损益",
+            "其他收益": "损益",
+            "投资收益": "损益",
+            "财政拨款收入": "损益",
+            "业务活动费用": "损益",
+        }
+        for raw, expected in non_gov.items():
+            self.assertEqual(subject_group(raw), expected, f"{raw}（默认非政府会计）")
+            self.assertEqual(subject_group(raw, government=False), expected, f"{raw}（显式非政府会计）")
+        # clean_subjects 默认 government=False：小企业账套类别保持原口径
+        row = dict(ACCOUNT_ROW, number="6602", name="管理费用", groupName="期间费用")
+        self.assertEqual(clean_subjects([row], {})[0]["type"], "损益")
+        self.assertEqual(clean_subjects([row], {}, government=True)[0]["type"], "费用")
+
+        gov = {
+            "期间费用": "费用",
+            "营业收入": "收入",
+            "其他收益": "收入",
+            "投资收益": "收入",
+            "财政拨款收入": "收入",
+            "事业收入": "收入",
+            "业务活动费用": "费用",
+            "单位管理费用": "费用",
+            "事业支出": "支出",
+            "净资产": "净资产",
+            "预算收入": "损益",  # 预算类别不迁移，政府会计下兜底仍不当成收入
+        }
+        for raw, expected in gov.items():
+            self.assertEqual(subject_group(raw, government=True), expected, f"{raw}（政府会计）")
 
     def test_科目类别归一后写入清洗结果(self):
         row = dict(ACCOUNT_ROW, number="142001", name="枫树", groupName="农业资产")
         out = clean_subjects([row], {})
         self.assertEqual(out[0]["type"], "非流动资产")
 
-    def test_政府会计制度标记不支持(self):
-        """政府会计（财务会计 + 预算会计）没有对应准则：按预算类别或预算科目识别后拦下，
-        实测账套「福建省福清市公证处」科目类别为 资产/负债/净资产/收入/费用/预算。"""
+    def test_政府会计识别(self):
+        """政府会计（财务会计 + 预算会计）不再拦不支持：科目类别含「预算」或存在预算科目即判定。"""
         gov_classes = [{"name": n} for n in ("资产", "负债", "净资产", "收入", "费用", "预算")]
-        self.assertIn("政府会计", unsupported_reason(gov_classes, []))
-        self.assertIn("政府会计", unsupported_reason([{"name": "资产"}], [{"number": "8001", "groupName": "预算结余"}]))
+        self.assertTrue(is_government_accounting(gov_classes, []))
+        self.assertTrue(is_government_accounting([{"name": "资产"}], [{"number": "8001", "groupName": "预算结余"}]))
+        self.assertFalse(is_government_accounting([{"name": "资产"}], [{"number": "1001", "groupName": "流动资产"}]))
 
-    def test_企业与非企业准则不误判不支持(self):
+    def test_政府会计与非企业准则不误判(self):
         for names in (("资产", "负债", "所有者权益", "成本", "损益"), ("资产", "负债", "权益", "成本", "损益")):
             classes = [{"name": n} for n in names]
-            self.assertIsNone(unsupported_reason(classes, [{"groupName": "流动资产"}]))
-        self.assertIsNone(unsupported_reason([{"name": "资产"}], [{"groupName": "农业资产"}]))
+            self.assertFalse(is_government_accounting(classes, [{"groupName": "流动资产"}]))
+        self.assertFalse(is_government_accounting([{"name": "资产"}], [{"groupName": "农业资产"}]))
+
+    def test_准则识别_政府会计(self):
+        cls = lambda *names: [{"name": n} for n in names]
+        gov = cls("资产", "负债", "净资产", "收入", "费用", "预算")
+        self.assertEqual(detect_standard(gov, []), "GOVERNMENT")
+        # 类别表没有「预算」但科目表存在预算科目时同样识别为 GOVERNMENT
+        self.assertEqual(detect_standard(cls("资产", "负债", "净资产", "收入", "费用"), [], has_budget_subjects=True),
+                         "GOVERNMENT")
+        # 候选字段文本明确政府会计制度
+        self.assertEqual(detect_standard([], [], {"accountStandard": "政府会计制度"}), "GOVERNMENT")
+
+    def test_政府会计排除预算科目并归一类别(self):
+        """只迁财务会计：groupName 以「预算」开头的预算科目一律剔除，财务会计类别按服务端口径归一。"""
+        rows = [
+            dict(ACCOUNT_ROW, id="a1", number="1001", name="库存现金"),
+            dict(ACCOUNT_ROW, id="a2", number="4001", name="财政拨款收入", groupName="财政拨款收入"),
+            dict(ACCOUNT_ROW, id="a3", number="5001", name="业务活动费用", groupName="业务活动费用"),
+            dict(ACCOUNT_ROW, id="a4", number="3001", name="累计盈余", groupName="净资产"),
+            dict(ACCOUNT_ROW, id="a5", number="6001", name="财政拨款预算收入", groupName="预算收入"),
+            dict(ACCOUNT_ROW, id="a6", number="7001", name="行政支出", groupName="预算支出"),
+            dict(ACCOUNT_ROW, id="a7", number="8001", name="资金结存", groupName="预算结余"),
+        ]
+        out = clean_subjects(rows, {}, government=True)
+        self.assertEqual([s["code"] for s in out], ["1001", "4001", "5001", "3001"])
+        types = {s["code"]: s["type"] for s in out}
+        self.assertEqual(types["4001"], "收入")
+        self.assertEqual(types["5001"], "费用")
+        self.assertEqual(types["3001"], "净资产")
+        self.assertEqual(budget_subject_codes(rows), {"6001", "7001", "8001"})
+
+    def test_非政府账套类别不启用政府会计后缀规则(self):
+        """adapter 仅在识别为政府会计时启用后缀规则；小企业期间费用仍为损益。"""
+        accounts = [
+            dict(ACCOUNT_ROW, id="a1", number="1001", name="库存现金"),
+            dict(ACCOUNT_ROW, id="a2", number="6602", name="管理费用", groupName="期间费用"),
+            dict(ACCOUNT_ROW, id="a3", number="6051", name="其他收益", groupName="其他收益"),
+        ]
+        ledger = {
+            "accounts": accounts,
+            "acct_classes": [{"name": n} for n in ("资产", "负债", "所有者权益", "成本", "损益")],
+            "vouchers": [{"voucherNo": "记-1", "date": "2025-01-31", "explanation": "测试", "entries": [
+                {"accountName": "6602 管理费用", "dc": 1, "amount": "10"},
+                {"accountName": "1001 库存现金", "dc": -1, "amount": "10"},
+            ]}],
+            "balances": [],
+            "info": {"PERIOD": "202501"},
+            "init": {},
+            "start_period": "202501",
+        }
+        payload = JdyAdapter().build_payload(ledger, {
+            "companyName": "某小企业", "standardAuto": True, "accountStandard": "SMALL_BUSINESS"})
+        self.assertEqual(payload.account_standard, "SMALL_BUSINESS")
+        types = {s["code"]: s["type"] for s in payload.subjects}
+        self.assertEqual(types, {"1001": "流动资产", "6602": "损益", "6051": "损益"})
+        self.assertIsNone(payload.notice)
+        self.assertEqual(payload.warnings, [])
+
+    def test_手动选择政府会计时也启用政府类别规则(self):
+        """standardAuto=false 手动选 GOVERNMENT：即使自动识别未命中，类别后缀规则也要生效。"""
+        accounts = [
+            dict(ACCOUNT_ROW, id="a1", number="1001", name="库存现金"),
+            dict(ACCOUNT_ROW, id="a2", number="4001", name="财政拨款收入", groupName="财政拨款收入"),
+            dict(ACCOUNT_ROW, id="a3", number="4602", name="投资收益", groupName="投资收益"),
+            dict(ACCOUNT_ROW, id="a4", number="5001", name="业务活动费用", groupName="业务活动费用"),
+        ]
+        # 科目类别不带「预算」、也没有预算科目：自动识别不是 GOVERNMENT
+        ledger = {
+            "accounts": accounts,
+            "acct_classes": [{"name": n} for n in ("资产", "负债", "净资产", "收入", "费用")],
+            "vouchers": [{"voucherNo": "记-1", "date": "2025-01-31", "explanation": "测试", "entries": [
+                {"accountName": "1001 库存现金", "dc": 1, "amount": "10"},
+                {"accountName": "4001 财政拨款收入", "dc": -1, "amount": "10"},
+            ]}],
+            "balances": [],
+            "info": {"PERIOD": "202501"},
+            "init": {},
+            "start_period": "202501",
+        }
+        payload = JdyAdapter().build_payload(ledger, {
+            "companyName": "某行政单位", "standardAuto": False, "accountStandard": "GOVERNMENT"})
+        self.assertEqual(payload.account_standard, "GOVERNMENT")
+        self.assertEqual(payload.to_push_body()["accountStandard"], "GOVERNMENT")
+        self.assertEqual({s["code"]: s["type"] for s in payload.subjects},
+                         {"1001": "流动资产", "4001": "收入", "4602": "收入", "5001": "费用"})
+        self.assertEqual(payload.notice, "已迁移财务会计，预算会计未迁移")
+        self.assertEqual(payload.warnings, [])
+        self.assertEqual(payload.skipped_voucher_nos, [])
+
+        # 对照：手动选非政府会计准则时，后缀规则仍不启用
+        non_gov_ledger = {
+            "accounts": [
+                dict(ACCOUNT_ROW, id="b1", number="1001", name="库存现金"),
+                dict(ACCOUNT_ROW, id="b2", number="6602", name="管理费用", groupName="期间费用"),
+                dict(ACCOUNT_ROW, id="b3", number="6051", name="其他收益", groupName="其他收益"),
+            ],
+            "acct_classes": [{"name": n} for n in ("资产", "负债", "所有者权益", "成本", "损益")],
+            "vouchers": ledger["vouchers"],
+            "balances": [],
+            "info": {"PERIOD": "202501"},
+            "init": {},
+            "start_period": "202501",
+        }
+        non_gov = JdyAdapter().build_payload(non_gov_ledger, {
+            "companyName": "某小企业", "standardAuto": False, "accountStandard": "SMALL_BUSINESS"})
+        self.assertEqual(non_gov.account_standard, "SMALL_BUSINESS")
+        self.assertEqual({s["code"]: s["type"] for s in non_gov.subjects},
+                         {"1001": "流动资产", "6602": "损益", "6051": "损益"})
+        self.assertIsNone(non_gov.notice)
+        self.assertEqual(non_gov.warnings, [])
+
+    def test_科目现金流项目名(self):
+        """科目行带出的现金流量项目名以英文键 cashFlowInName / cashFlowOutName 透传。"""
+        row = dict(ACCOUNT_ROW, number="1001", name="库存现金",
+                   cashFlowInName="收到的现金", cashFlowOutName="支付的现金")
+        out = clean_subjects([row], {})
+        self.assertEqual(out[0]["cashFlowInName"], "收到的现金")
+        self.assertEqual(out[0]["cashFlowOutName"], "支付的现金")
+        # 空项目名不写字段
+        row2 = dict(ACCOUNT_ROW, number="1002", cashFlowInName="", cashFlowOutName="  ")
+        out2 = clean_subjects([row2], {})
+        self.assertNotIn("cashFlowInName", out2[0])
+        self.assertNotIn("cashFlowOutName", out2[0])
+
+    def test_凭证剔除预算分录保留财务会计分录(self):
+        """政府会计凭证逐条丢弃引用预算科目的分录（按 accountName 的科目编码对应科目表判断）。"""
+        row = {
+            "voucherNo": "记-1", "date": "2025-01-31", "explanation": "拨款", "userName": "陈",
+            "entries": [
+                {"accountName": "1001 库存现金", "dc": 1, "amount": "1000"},
+                {"accountName": "4001 财政拨款收入", "dc": -1, "amount": "1000"},
+                {"accountName": "6001_01_001 财政拨款预算收入_基本支出", "dc": 1, "amount": "1000"},
+                {"accountName": "8001_01 资金结存_零余额账户", "dc": -1, "amount": "1000"},
+            ],
+        }
+        skipped = []
+        out = clean_vouchers([row], {"6001", "8001"}, skipped)
+        self.assertEqual(skipped, [])  # 部分分录为预算分录：只丢分录，不跳过整张
+        self.assertEqual([vo["科目"] for vo in out],
+                         ["1001 库存现金", "4001 财政拨款收入"])
+        self.assertEqual(out[0]["借方金额"], 1000.0)
+        self.assertEqual(out[1]["贷方金额"], 1000.0)
+
+    def test_整张凭证全为预算分录则跳过并记录凭证号(self):
+        rows = [
+            {"voucherNo": "记-1", "date": "2025-01-31", "explanation": "财务会计凭证", "entries": [
+                {"accountName": "1001 库存现金", "dc": 1, "amount": "100"},
+                {"accountName": "4001 财政拨款收入", "dc": -1, "amount": "100"},
+            ]},
+            {"voucherNo": "记-2", "date": "2025-01-31", "explanation": "纯预算凭证", "entries": [
+                {"accountName": "6001_01 财政拨款预算收入_基本支出", "dc": 1, "amount": "100"},
+                {"accountName": "8001 资金结存", "dc": -1, "amount": "100"},
+            ]},
+            {"voucherNo": "3", "date": "2025-02-28", "explanation": "纯预算凭证", "entries": [
+                {"accountName": "7001 行政支出", "dc": 1, "amount": "50"},
+            ]},
+        ]
+        skipped = []
+        out = clean_vouchers(rows, {"6001", "7001", "8001"}, skipped)
+        self.assertEqual([vo["凭证字号"] for vo in out], ["记-1", "记-1"])
+        self.assertEqual([vo["科目"] for vo in out], ["1001 库存现金", "4001 财政拨款收入"])
+        self.assertEqual(skipped, ["记-2", "记-3"])
+        # 不传预算科目编码时保持原行为（向后兼容）
+        self.assertEqual(len(clean_vouchers(rows)), 5)
+
+    def test_期初跳过预算科目行(self):
+        def row(number, name, begin, **kw):
+            return dict({"number": number, "name": name, "dcType": "借", "itemId": "0",
+                         "beginBalance": begin, "beginBalanceFor": begin, "cur": "RMB",
+                         "ytdDebit": "0", "ytdCredit": "0", "ytdBeginBalance": begin}, **kw)
+        rows = [
+            row("1001", "库存现金", "100"),
+            row("6001", "财政拨款预算收入", "200"),
+            {"number": "8001", "name": "资金结存", "dcType": "借", "itemId": "0",
+             "beginBalance": "300", "cur": "RMB", "detail": 0,
+             "child": [dict(row("800101", "资金结存_零余额", "300"), detail=1)]},
+        ]
+        out = clean_balances(rows, {"6001", "8001", "800101"})
+        self.assertEqual([x["code"] for x in out], ["1001"])
+        self.assertEqual(out[0]["beginBalance"], 100.0)
+
+    def test_清洗后仍引用预算科目则校验告警(self):
+        vouchers = [{"凭证字号": "记-9", "科目": "6001_01 财政拨款预算收入_基本支出"}]
+        self.assertEqual(residual_budget_vouchers(vouchers, {"6001"}), ["记-9"])
+        self.assertEqual(residual_budget_vouchers([{"凭证字号": "记-1", "科目": "1001 库存现金"}], {"6001"}), [])
+
+    def test_政府会计_build_payload只推财务会计(self):
+        """adapter 推送 GOVERNMENT 准则，科目/凭证/期初均已剔除预算会计，并带出提示与告警。"""
+        accounts = [
+            dict(ACCOUNT_ROW, id="a1", number="1001", name="库存现金",
+                 cashFlowInName="收到的现金", cashFlowOutName="支付的现金"),
+            dict(ACCOUNT_ROW, id="a2", number="4001", name="财政拨款收入", groupName="财政拨款收入"),
+            dict(ACCOUNT_ROW, id="a3", number="5001", name="业务活动费用", groupName="业务活动费用"),
+            dict(ACCOUNT_ROW, id="a4", number="3001", name="累计盈余", groupName="净资产"),
+            dict(ACCOUNT_ROW, id="a5", number="6001", name="财政拨款预算收入", groupName="预算收入"),
+            dict(ACCOUNT_ROW, id="a6", number="8001", name="资金结存", groupName="预算结余"),
+            dict(ACCOUNT_ROW, id="a7", number="4602", name="投资收益", groupName="投资收益"),
+        ]
+        voucher_rows = [
+            {"voucherNo": "记-1", "date": "2025-01-31", "explanation": "混合", "entries": [
+                {"accountName": "1001 库存现金", "dc": 1, "amount": "100"},
+                {"accountName": "4001 财政拨款收入", "dc": -1, "amount": "100"},
+                {"accountName": "6001_01 财政拨款预算收入_基本支出", "dc": 1, "amount": "100"},
+                {"accountName": "8001 资金结存", "dc": -1, "amount": "100"},
+            ]},
+            {"voucherNo": "记-2", "date": "2025-01-31", "explanation": "纯预算", "entries": [
+                {"accountName": "6001 财政拨款预算收入", "dc": 1, "amount": "20"},
+                {"accountName": "8001 资金结存", "dc": -1, "amount": "20"},
+            ]},
+        ]
+        balances = [
+            {"number": "1001", "name": "库存现金", "dcType": "借", "itemId": "0",
+             "beginBalance": "10", "cur": "RMB", "ytdDebit": "0", "ytdCredit": "0", "ytdBeginBalance": "10"},
+            {"number": "6001", "name": "财政拨款预算收入", "dcType": "贷", "itemId": "0",
+             "beginBalance": "50", "cur": "RMB", "ytdDebit": "0", "ytdCredit": "0", "ytdBeginBalance": "50"},
+        ]
+        ledger = {
+            "accounts": accounts,
+            "acct_classes": [{"name": n} for n in ("资产", "负债", "净资产", "收入", "费用", "预算")],
+            "vouchers": voucher_rows,
+            "balances": balances,
+            "info": {"PERIOD": "202501", "CURPERIOD": "202501"},
+            "init": {},
+            "start_period": "202501",
+        }
+        payload = JdyAdapter().build_payload(ledger, {
+            "companyName": "某行政单位", "standardAuto": True,
+            "accountStandard": "SMALL_BUSINESS", "vatType": "SMALL_SCALE"})
+        self.assertEqual(payload.account_standard, "GOVERNMENT")
+        self.assertEqual([s["code"] for s in payload.subjects], ["1001", "4001", "5001", "3001", "4602"])
+        self.assertEqual(payload.subjects[0]["cashFlowInName"], "收到的现金")
+        self.assertEqual(payload.subjects[0]["cashFlowOutName"], "支付的现金")
+        self.assertEqual({s["code"]: s["type"] for s in payload.subjects},
+                         {"1001": "流动资产", "4001": "收入", "5001": "费用", "3001": "净资产", "4602": "收入"})
+        self.assertEqual(len(payload.vouchers), 2)
+        self.assertEqual([v["科目"] for v in payload.vouchers], ["1001 库存现金", "4001 财政拨款收入"])
+        self.assertEqual([b["code"] for b in payload.balances], ["1001"])
+        self.assertEqual(payload.skipped_voucher_nos, ["记-2"])
+        self.assertEqual(payload.notice,
+                         "已迁移财务会计，预算会计未迁移（剔除预算科目 2 个，剔除预算分录 4 条）")
+        self.assertTrue(any("记-2" in w for w in payload.warnings))
+        body = payload.to_push_body()
+        self.assertEqual(body["accountStandard"], "GOVERNMENT")
+        self.assertEqual(body["enableDate"], "2025-01-01")
+        self.assertNotIn("warnings", body)
+        self.assertNotIn("notice", body)
+        self.assertNotIn("skippedVoucherNos", body)
 
     def test_凭证摘要取分录自身摘要(self):
         """一张凭证各行摘要可以不同，必须逐行取分录 explanation，不能整单共用首行摘要。
