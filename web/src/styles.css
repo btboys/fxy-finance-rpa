@@ -511,6 +511,33 @@ select:focus-visible {
   width: 172px;
 }
 
+.panel__captcha {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.panel__in--vcode {
+  width: 96px;
+}
+
+.panel__capimg {
+  height: 34px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.panel__capimg img {
+  display: block;
+  height: 30px;
+  width: auto;
+}
+
 .panel__title {
   font-size: 14px;
   font-weight: 600;

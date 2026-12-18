@@ -23,6 +23,7 @@ Infrastructure   fxy_bridge/platforms/jdy/*（精斗云 HTTP 客户端/清洗）
 | `fxy_bridge/platforms/` | 来源平台适配器 + 注册表；`base.py` 定义契约，`registry.py` 注册与平台卡片数据 |
 | `fxy_bridge/platforms/jdy/` | 精斗云：`client.py`（HTTP 复刻登录/业务会话）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |
 | `fxy_bridge/platforms/nmy/` | 柠檬云：`client.py`（OAuth2 登录/账套/科目/凭证）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |
+| `fxy_bridge/platforms/nuo/` | 诺诺云代账：`client.py`（验证码登录 + SSO + 代账机构/账套/科目/期初/凭证）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |
 | `fxy_bridge/fxy/` | 目标系统纷析云：授权登录（/api 前缀自动探测，登录 `device=rpa` 与网页端 `pc` 隔离）、`/sync/jdy/push` |
 | `fxy_bridge/server/` | 本地 HTTP 服务：`app.py`（静态资源/会话 cookie）、`routes.py`（泛化路由）、`static/`（前端产物） |
 | `web/` | React 前端：平台卡片（注册表驱动）、通用导入流程 ImportFlow |
@@ -52,6 +53,8 @@ Infrastructure   fxy_bridge/platforms/jdy/*（精斗云 HTTP 客户端/清洗）
      如精斗云账号下多个企业，默认企业未开通记账服务时需切换）；路由 `GET .../corps`、`POST .../corp`
    - 能力扩展：`supports=("qr",)` 的适配器实现 `qr_login_start() / qr_login_poll(key)`（扫码登录，免密码；
      精斗云密码登录有 20 次/天风控，扫码不受限）；路由 `POST .../qr`、`POST .../qr-poll`
+   - 能力扩展：`supports=("captcha",)` 的适配器实现 `captcha()`（登录图形验证码）；路由 `GET .../captcha`
+     取码与随后的登录复用同一适配器会话（验证码绑定会话），前端按登录字段自动渲染验证码输入框
 2. 在 `platforms/registry.py` 末尾 `register(<Adapter>)`。
 3. 完成——无需改动路由/编排/前端：
    - `GET /api/platforms` 自动出现平台卡片；
@@ -66,6 +69,7 @@ Infrastructure   fxy_bridge/platforms/jdy/*（精斗云 HTTP 客户端/清洗）
 ```
 GET  /api/platforms                     平台卡片（注册表驱动）
 POST /api/platforms/{id}/login|logout   来源平台登录/登出
+GET  /api/platforms/{id}/captcha        图形验证码图片（能力 captcha，登录前调用）
 GET  /api/platforms/{id}/me             当前登录信息（含免登录恢复回退）
 GET  /api/platforms/{id}/accounts       账套列表（含准则自动识别）
 GET  /api/fxy/me                        纷析云授权态（platforms: 已登录平台 id 列表）
@@ -88,3 +92,4 @@ POST /api/import                        单账套导入 {platform, acctId, compa
 
 - 精斗云：登录链路、云会计产品会话、账套接口与字段实测见 [platforms/jdy.md](platforms/jdy.md)。
 - 柠檬云：OAuth2 鉴权三件套、账套/期间/科目/凭证接口与清洗映射见 [platforms/nmy.md](platforms/nmy.md)。
+- 诺诺云代账：图形验证码 + SSO 登录链、代账机构上下文、记账接口与清洗映射见 [platforms/nuo.md](platforms/nuo.md)。

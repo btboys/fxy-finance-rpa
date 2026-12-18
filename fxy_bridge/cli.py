@@ -35,6 +35,12 @@ def _adapter(args):
         vip_cookie = os.environ.get("JDY_VIP_COOKIE")
         if vip_cookie and hasattr(client, "import_vip_cookie"):
             client.import_vip_cookie(vip_cookie)
+    # 其它命令直接用落盘会话（如诺诺的 cookie + 代账机构），login 自己会建会话
+    if getattr(args, "cmd", "") != "login" and not args.no_cookie:
+        try:
+            adapter.restore()
+        except (BridgeError, SessionError):
+            pass
     return adapter
 
 
@@ -46,6 +52,31 @@ def _jdy_client(args):
     return client
 
 
+def _ask_captcha(adapter) -> str:
+    """取图形验证码存成临时图片，等命令行交互输入（诺诺等需要验证码的平台）。"""
+    import base64
+    import tempfile
+
+    data = adapter.captcha()
+    raw = str(data.get("image") or "").split(",", 1)[-1]
+    fd, path = tempfile.mkstemp(prefix="fxy-bridge-captcha-", suffix=".jpg")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(base64.b64decode(raw))
+        print(f"验证码图片：{path}，请输入验证码：", file=sys.stderr, end="", flush=True)
+        try:
+            return sys.stdin.readline().strip()
+        except (KeyboardInterrupt, OSError):
+            return ""
+    except (OSError, ValueError):
+        return ""
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
 def cmd_login(args) -> int:
     prefix = args.platform.upper()
     account = args.account or os.environ.get(f"{prefix}_ACCOUNT")
@@ -55,8 +86,17 @@ def cmd_login(args) -> int:
         return 2
 
     adapter = _adapter(args)
+    credentials = {"account": account, "password": password}
+    if "captcha" in adapter.meta.supports:
+        vcode = (args.vcode or "").strip()
+        if not vcode:
+            vcode = _ask_captcha(adapter)
+        if not vcode:
+            print("需要图形验证码", file=sys.stderr)
+            return 2
+        credentials["vcode"] = vcode
     try:
-        result = adapter.login({"account": account, "password": password})
+        result = adapter.login(credentials)
     except TwoFactorRequired as e:
         print(f"需要二次验证，纯 HTTP 登录无法完成：{e}", file=sys.stderr)
         return 3
@@ -165,6 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
     login = sub.add_parser("login", help="账号密码登录并保存会话")
     login.add_argument("--account")
     login.add_argument("--password")
+    login.add_argument("--vcode", help="图形验证码（需要验证码的平台；省略时取图后交互输入）")
     login.set_defaults(func=cmd_login)
 
     who = sub.add_parser("whoami", help="当前登录企业与用户")

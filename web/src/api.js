@@ -23,6 +23,7 @@ export const api = {
   // 来源平台（注册表驱动）
   platforms: () => req("/api/platforms"),
   platformMe: (id) => req(`/api/platforms/${id}/me`),
+  platformCaptcha: (id) => req(`/api/platforms/${id}/captcha`),
   platformLogin: (id, d) => post(`/api/platforms/${id}/login`, d),
   platformLogout: (id) => post(`/api/platforms/${id}/logout`, {}),
   accounts: (id) => req(`/api/platforms/${id}/accounts`),

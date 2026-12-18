@@ -85,7 +85,8 @@ function fmtTime(at) {
 export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
   // 来源平台登录
   const [sess, setSess] = useState(null);
-  const [platForm, setPlatForm] = useState({ account: "", password: "", remember: true });
+  const [platForm, setPlatForm] = useState({ account: "", password: "", vcode: "", remember: true });
+  const [captchaImg, setCaptchaImg] = useState(null);   // 图形验证码 data URI（能力 captcha）
 
   // 账套数据
   const [accounts, setAccounts] = useState([]);
@@ -256,7 +257,8 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
     setStatus({});
     setProgress(null);
     setKeyword("");
-    setPlatForm({ account: "", password: "", remember: true });
+    setPlatForm({ account: "", password: "", vcode: "", remember: true });
+    setCaptchaImg(null);
     autoLoaded.current = false;
     api.fxyMe()
       .then((me) => {
@@ -280,25 +282,47 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
     refreshFailures();
   }, [platform.id, platform.name, refreshFailures]);
 
+  const hasCaptcha = (platform.supports || []).includes("captcha");
+
+  /* 图形验证码：每次登录前取一张，登录失败后自动刷新 */
+  const loadCaptcha = useCallback(async () => {
+    if (!hasCaptcha) return;
+    try {
+      const d = await api.platformCaptcha(platform.id);
+      setCaptchaImg(d.image);
+    } catch (e) {
+      message.error(e.message);
+    }
+  }, [platform.id, hasCaptcha]);
+
+  useEffect(() => {
+    if (hasCaptcha && !sess) loadCaptcha();
+  }, [hasCaptcha, sess, loadCaptcha]);
+
   /* ---------- 授权与登录 ---------- */
 
   const loginPlatform = async () => {
     if (!fxy) return message.error(`请先在入口页完成${BRAND}账号授权`);
     if (!platForm.account.trim() || !platForm.password) return message.error(`请输入${platform.name}账号和密码`);
+    if (hasCaptcha && !platForm.vcode.trim()) return message.error("请输入图形验证码");
     setLoad("platform", true);
     try {
       const d = await api.platformLogin(platform.id, {
         account: platForm.account.trim(),
         password: platForm.password,
+        vcode: platForm.vcode.trim(),
         remember: platForm.remember,
       });
       setSess({
         corpName: (d.corp && d.corp.corpName) || `${platform.name}已登录`,
         account: platForm.account.trim() || (d.corp && d.corp.loginAccount) || "",
       });
-      setPlatForm((s) => ({ ...s, password: "" }));
+      setPlatForm((s) => ({ ...s, password: "", vcode: "" }));
       message.success(`${platform.name}登录成功`);
     } catch (e) {
+      // 验证码一次性：换图并清掉旧码，否则重试必然再报「验证码错误」
+      setPlatForm((s) => ({ ...s, vcode: "" }));
+      loadCaptcha();
       if (e.code === "LOGIN_LOCKED") {
         Modal.warning({
           title: `${platform.name}密码登录已被临时限制`,
@@ -597,6 +621,26 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
                   onChange={(e) => setPlatForm((s) => ({ ...s, password: e.target.value }))}
                   onKeyDown={(e) => e.key === "Enter" && loginPlatform()}
                 />
+                {hasCaptcha ? (
+                  <span className="panel__captcha">
+                    <Input
+                      className="panel__in panel__in--vcode"
+                      value={platForm.vcode}
+                      placeholder="图形验证码"
+                      aria-label="图形验证码"
+                      onChange={(e) => setPlatForm((s) => ({ ...s, vcode: e.target.value }))}
+                      onKeyDown={(e) => e.key === "Enter" && loginPlatform()}
+                    />
+                    <button
+                      type="button"
+                      className="panel__capimg"
+                      onClick={loadCaptcha}
+                      title="看不清？换一张"
+                    >
+                      {captchaImg ? <img src={captchaImg} alt="图形验证码" /> : "换一张"}
+                    </button>
+                  </span>
+                ) : null}
                 <button
                   type="button"
                   className="btn btn--primary"

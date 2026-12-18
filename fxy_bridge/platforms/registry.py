@@ -9,7 +9,7 @@ from __future__ import annotations
 from .base import PlatformAdapter, PlatformMeta
 
 # 展示顺序（未列出的按注册顺序追加）
-_DISPLAY_ORDER = ("nmy", "jdy")
+_DISPLAY_ORDER = ("nuo", "nmy", "jdy")
 
 _ADAPTERS: dict[str, type[PlatformAdapter]] = {}
 
@@ -35,9 +35,11 @@ def list_platforms() -> list[dict]:
     return [c.meta.to_dict() for c in metas]
 
 
-# 内置平台：精斗云 / 柠檬云（导入即注册）
+# 内置平台：诺诺云代账 / 精斗云 / 柠檬云（导入即注册）
 from .jdy.adapter import JdyAdapter  # noqa: E402
 from .nmy.adapter import NmyAdapter  # noqa: E402
+from .nuo.adapter import NuoAdapter  # noqa: E402
 
 register(JdyAdapter)
 register(NmyAdapter)
+register(NuoAdapter)

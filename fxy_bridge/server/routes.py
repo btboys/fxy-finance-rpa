@@ -8,6 +8,7 @@
     POST /api/platforms/{id}/corp           切换当前企业（body: userId）
     POST /api/platforms/{id}/qr             扫码登录取二维码（能力 qr）
     POST /api/platforms/{id}/qr-poll        轮询扫码状态（body: key）
+    GET  /api/platforms/{id}/captcha        图形验证码图片（能力 captcha）
     GET  /api/platforms/{id}/basedata|vouchers|assets   工作台浏览（按适配器能力）
     POST /api/platforms/{id}/login|logout   来源平台登录/登出
     GET  /api/fxy/me                        纷析云授权态
@@ -125,6 +126,9 @@ def handle_get(h, path: str) -> bool:
     meta = _platform_meta(pid)
     if not meta:
         h._json(HTTPStatus.NOT_FOUND, {"error": f"未知平台：{pid}"})
+        return True
+    if action == "captcha":
+        _platform_captcha(h, pid, meta)
         return True
     sess, slot, cookie = _slot(h, pid)
     if not slot:
@@ -329,7 +333,14 @@ def _platform_login(h, pid: str, meta: dict) -> None:
     if not sess:
         sid, sess = STORE.create()
         cookie = f"{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax"
+    # 取过验证码时复用同一适配器会话（验证码与登录必须同会话），否则新建；
+    # 只清掉本平台的待用适配器，别把别的平台的验证码会话一起丢掉
     adapter = registry.create(pid)
+    with _CAPTCHA_LOCK:
+        pending = _CAPTCHA_PENDING.get(sid) if sid else None
+        if pending and pending.get("pid") == pid:
+            _CAPTCHA_PENDING.pop(sid, None)
+            adapter = pending["adapter"]
     try:
         result = adapter.login(data)
     except TwoFactorRequired as e:
@@ -352,6 +363,42 @@ def _platform_login(h, pid: str, meta: dict) -> None:
 # 扫码登录的临时会话（同一 sid 内保持，扫码成功后转正为平台会话槽）
 _QR_PENDING: dict = {}
 _QR_LOCK = threading.Lock()
+
+# 验证码登录的临时适配器：取验证码与提交登录必须用同一会话（验证码归属 SCSESSIONID）
+_CAPTCHA_PENDING: dict = {}
+_CAPTCHA_LOCK = threading.Lock()
+
+
+def _platform_captcha(h, pid: str, meta: dict) -> None:
+    """生成图形验证码（登录前调用，免登录），并暂存该适配器供随后的登录复用。"""
+    from .app import COOKIE_NAME, STORE
+
+    if "captcha" not in meta.get("supports", ()):
+        h._json(HTTPStatus.NOT_FOUND, {"error": f"平台 {meta['name']} 登录不需要验证码"})
+        return
+    sid, sess = h._session()
+    cookie = None
+    if not sess:
+        sid, sess = STORE.create()
+        cookie = f"{COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax"
+    adapter = registry.create(pid)
+    try:
+        data = adapter.captcha()
+    except NotImplementedError:
+        h._json(HTTPStatus.NOT_FOUND, {"error": f"平台 {meta['name']} 不支持验证码"})
+        return
+    except BridgeError as e:
+        _bridge_error(h, e)
+        return
+    except Exception as e:  # noqa: BLE001
+        h._json(HTTPStatus.BAD_GATEWAY, {"error": f"获取验证码失败：{type(e).__name__}: {e}"})
+        return
+    now = time.time()
+    with _CAPTCHA_LOCK:
+        for old in [k for k, v in _CAPTCHA_PENDING.items() if now - v.get("ts", 0) > 600]:
+            _CAPTCHA_PENDING.pop(old, None)
+        _CAPTCHA_PENDING[sid] = {"adapter": adapter, "pid": pid, "ts": now}
+    h._json(HTTPStatus.OK, data, cookie=cookie)
 
 
 def _platform_qr_start(h, pid: str, meta: dict) -> None:
@@ -549,7 +596,9 @@ def _import(h) -> None:
         "vouchers": len(payload.vouchers),
         "invoices": len(payload.invoices),
         "expenses": len(payload.expenses),
+        "cashierAccounts": len(payload.cashier_accounts),
         "journals": len(payload.journals),
+        "assetTypes": len(payload.asset_types),
         "assets": len(payload.assets),
         "standard": payload.account_standard,
         **balance_info,

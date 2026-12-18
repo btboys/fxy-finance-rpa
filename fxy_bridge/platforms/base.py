@@ -33,7 +33,7 @@ class PlatformMeta:
     name: str
     color: str = "#90A4AE"
     sub: str = ""
-    supports: tuple[str, ...] = ()   # 能力标签：corp=多企业切换，qr=扫码登录
+    supports: tuple[str, ...] = ()   # 能力标签：corp=多企业切换，qr=扫码登录，captcha=图形验证码
     login_fields: tuple[LoginField, ...] = ()
 
     def to_dict(self) -> dict:
@@ -54,6 +54,10 @@ class PlatformAdapter(ABC):
 
     def login(self, credentials: dict) -> dict:
         """账号凭据登录，返回 {"corp": ..., "services": ...}。"""
+        raise NotImplementedError
+
+    def captcha(self) -> dict:
+        """图形验证码图片 {"image": data URI}。仅 supports 含 "captcha" 的平台需要实现。"""
         raise NotImplementedError
 
     def restore(self) -> dict | None:
