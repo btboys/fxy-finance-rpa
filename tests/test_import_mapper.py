@@ -1,6 +1,7 @@
 """客户端清洗模块自检（样例取自 docs/platforms/jdy.md 实测返回）。"""
 import unittest
 
+from fxy_bridge.core.errors import BridgeError, SessionError
 from fxy_bridge.core.standard import detect_standard, infer_encoding
 from fxy_bridge.platforms.jdy.adapter import JdyAdapter
 from fxy_bridge.platforms.jdy.mapper import (
@@ -9,11 +10,13 @@ from fxy_bridge.platforms.jdy.mapper import (
     clean_assets,
     clean_balances,
     clean_cashier_accounts,
+    clean_expenses,
     clean_invoices,
     clean_journals,
     clean_subjects,
     clean_vouchers,
     is_government_accounting,
+    load_all_invoices,
     load_all_journals,
     residual_budget_vouchers,
     subject_group,
@@ -75,12 +78,45 @@ class ImportMapperTest(unittest.TestCase):
         """凭证分录有数量/单价时，科目必须带单位，否则目标科目未开启数量核算。"""
         row = dict(ACCOUNT_ROW, number="1902", qtyAuxEnabled=True, unit="个")
         out = clean_subjects([row], {})
+        self.assertIs(out[0]["quantityAccounting"], True)
         self.assertEqual(out[0]["unit"], "个")
+
+    def test_科目开数量核算不填单位仍带开关(self):
+        """精斗云允许只开数量核算不填单位，迁移后必须仍是开数量核算，只是没有单位。"""
+        row = dict(ACCOUNT_ROW, number="140301", qtyAuxEnabled=True, unit="")
+        out = clean_subjects([row], {})
+        self.assertIs(out[0]["quantityAccounting"], True)
+        self.assertNotIn("unit", out[0])
 
     def test_科目未开启数量核算不写单位(self):
         row = dict(ACCOUNT_ROW, number="1902", qtyAuxEnabled=False, unit="个")
         out = clean_subjects([row], {})
+        self.assertIs(out[0]["quantityAccounting"], False)
         self.assertNotIn("unit", out[0])
+
+    def test_推送科目带数量核算开关(self):
+        """推送体里数量核算开关独立存在：只开数量核算不填单位的科目也要带 quantityAccounting。"""
+        accounts = [
+            dict(ACCOUNT_ROW, id="a1", number="1403", name="原材料", groupName="流动资产"),
+            dict(ACCOUNT_ROW, id="a2", number="140301", name="冷冻榴莲肉", groupName="流动资产",
+                 qtyAuxEnabled=True, unit=""),
+        ]
+        ledger = {
+            "accounts": accounts,
+            "acct_classes": [{"name": n} for n in ("资产", "负债", "所有者权益", "成本", "损益")],
+            "vouchers": [VOUCHER_ROW],
+            "balances": [],
+            "info": {"PERIOD": "202501", "CURPERIOD": "202501"},
+            "init": {},
+            "start_period": "202501",
+        }
+        payload = JdyAdapter().build_payload(ledger, {
+            "companyName": "某公司", "standardAuto": True,
+            "accountStandard": "SMALL_BUSINESS", "vatType": "SMALL_SCALE"})
+        by_code = {s["code"]: s for s in payload.subjects}
+        self.assertIs(by_code["140301"]["quantityAccounting"], True)
+        self.assertNotIn("unit", by_code["140301"])
+        self.assertIs(by_code["1403"]["quantityAccounting"], False)
 
     def test_准则识别_类别名特征(self):
         cls = lambda *names: [{"name": n} for n in names]
@@ -541,6 +577,8 @@ class ModuleMapperTest(unittest.TestCase):
         self.assertEqual(len(out), 1)
         vo = out[0]
         self.assertEqual(vo["type"], "OUT")
+        # 来源页签随行推送：服务端据此拦截误投进发票的费用小票
+        self.assertEqual(vo["feature"], 1)
         self.assertEqual(vo["newCategory"], "增值税专用发票")
         self.assertEqual(vo["state"], "正常")
         self.assertEqual(vo["invoiceNumber"], "88880001")
@@ -577,6 +615,117 @@ class ModuleMapperTest(unittest.TestCase):
         self.assertEqual(out[0]["state"], "全额红冲")
         self.assertEqual(out[1]["state"], "作废")
 
+    def test_发票清洗_费用小票不当进项(self):
+        """精斗云「费用小票」（feature 3，如海关缴款书）不迁移：纷析云发票只有销项/进项两类。"""
+        fee_row = {"feature": 3, "number": "29252026100004460", "date": "2026-08-21",
+                   "type": 20, "cateGory": 20, "status": 1, "customName": "海关",
+                   "amount": "112334.04", "taxAmount": "", "totalAmount": "112334.04",
+                   "entry": [{"name": "关税", "amount": "112334.04", "taxAmount": "0"}]}
+        self.assertEqual(clean_invoices([fee_row]), [])
+
+    def test_发票拉取_三个页签都拉取(self):
+        """三个页签共用一个接口：销项/进项/费用小票都要拉，再按 feature 分流。"""
+        calls = []
+
+        class FakeClient:
+            def invoices(self, feature, from_date, to_date, page=1, page_size=100):
+                calls.append(feature)
+                return {"rows": [], "totalPage": 1}
+
+        load_all_invoices(FakeClient(), "20260101", "20260131")
+        self.assertEqual(calls, [1, 2, 3])
+
+    def test_发票拉取_单方向失败不阻断其他方向(self):
+        """一个页签接口报错只丢该方向的数据，原因进 errors，其他方向照常返回。"""
+        class FlakyClient:
+            def invoices(self, feature, from_date, to_date, page=1, page_size=100):
+                if feature == 2:
+                    raise BridgeError("进项页签 502")
+                return {"rows": [{"feature": feature, "number": f"N{feature}", "date": "2026-01-01"}],
+                        "totalPage": 1}
+
+        errors: list[str] = []
+        rows = load_all_invoices(FlakyClient(), "20260101", "20260131", errors=errors)
+        self.assertEqual([r["number"] for r in rows], ["N1", "N3"])
+        self.assertEqual(len(errors), 1)
+        self.assertIn("进项页签", errors[0])
+
+    def test_发票拉取_会话失效仍向上抛(self):
+        class ExpiredClient:
+            def invoices(self, feature, from_date, to_date, page=1, page_size=100):
+                raise SessionError("会话过期")
+
+        with self.assertRaises(SessionError):
+            load_all_invoices(ExpiredClient(), "20260101", "20260131", errors=[])
+
+    def test_费用小票清洗_迁费用单据(self):
+        """费用小票（feature 3）迁纷析云费用单据：样例取自齐鑫账套实测行。"""
+        row = {"feature": 3, "number": "292520261000044607", "code": "L01", "date": "2026-08-21",
+               "type": 17, "cateGory": 0, "status": 1, "customName": "", "passenger": "",
+               "amount": "0", "taxAmount": "112334.04", "totalAmount": "112334.04",
+               "taxRate": "100", "deducted": True,
+               "remark": "一般贸易照章征税2026-8-21交易流水号2026082100007812",
+               "voucherNo": "202608 记-5", "yearPeriod": 202608, "entry": []}
+        out = clean_expenses([row])
+        self.assertEqual(len(out), 1)
+        vo = out[0]
+        self.assertEqual(vo["billNumber"], "292520261000044607")
+        self.assertEqual(vo["billDate"], "2026-08-21")
+        self.assertEqual(vo["reason"], "海关缴款书")
+        # 费用类型/结算方式来源没有，客户端不臆造，交服务端兜底
+        self.assertNotIn("expenseTypeName", vo)
+        self.assertNotIn("expenseSettlementName", vo)
+        self.assertEqual(vo["amountIncludingTax"], 112334.04)
+        self.assertEqual(vo["deductibleTax"], 112334.04)
+        self.assertEqual(vo["voucherPeriod"], "202608")
+        self.assertEqual(vo["voucherNo"], "记-5")
+        self.assertIn("发票代码L01", vo["note"])
+        self.assertIn("税率100%", vo["note"])
+
+    def test_费用小票清洗_不可抵扣或票种未知(self):
+        row = {"feature": 3, "number": "A9", "date": "2026-08-21", "type": 99,
+               "amount": "0", "taxAmount": "13", "totalAmount": "113", "deducted": False,
+               "remark": "出租车票"}
+        out = clean_expenses([row])
+        self.assertEqual(out[0]["deductibleTax"], 0.0)
+        # 票种不在字典里时用备注当事由，且不再重复进 note
+        self.assertEqual(out[0]["reason"], "出租车票")
+        self.assertNotIn("出租车票", out[0].get("note", ""))
+
+    def test_费用小票清洗_可抵税额不超含税额且跳过无效行(self):
+        over = {"feature": 3, "number": "A1", "date": "2026-08-21",
+                "amount": "100", "taxAmount": "130", "totalAmount": "100"}
+        no_number = {"feature": 3, "number": "", "date": "2026-08-21", "totalAmount": "100"}
+        zero = {"feature": 3, "number": "A2", "date": "2026-08-21", "totalAmount": "0"}
+        skipped: list[str] = []
+        out = clean_expenses([over, no_number, zero], skipped)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["deductibleTax"], 100.0)
+        # 跳过的行必须留下原因，不能再静默丢
+        self.assertEqual(len(skipped), 2)
+        self.assertTrue(any("缺少票号" in s for s in skipped))
+        self.assertTrue(any("价税合计非正" in s for s in skipped))
+        # 销项/进项行不进费用单据
+        self.assertEqual(clean_expenses([{"feature": 2, "number": "B1", "date": "2026-08-21",
+                                          "totalAmount": "100"}]), [])
+
+    def test_费用小票清洗_可抵税额优先取手填deduction(self):
+        """列表里「可抵扣税额」列是用户手填的 deduction，有值时优先于税额 taxAmount。"""
+        row = {"feature": 3, "number": "A3", "date": "2026-08-21", "type": 99,
+               "amount": "100", "taxAmount": "13", "deduction": "9.5",
+               "totalAmount": "113", "deducted": True}
+        out = clean_expenses([row])
+        self.assertEqual(out[0]["deductibleTax"], 9.5)
+
+    def test_费用小票清洗_价税合计缺失回退不含税金额(self):
+        """价税合计为空时退 amount；两者都没有才跳过（此前 _num 恒 0 导致回退分支死掉）。"""
+        row = {"feature": 3, "number": "A4", "date": "2026-08-21",
+               "amount": "88.5", "totalAmount": "", "taxAmount": ""}
+        skipped: list[str] = []
+        out = clean_expenses([row], skipped)
+        self.assertEqual(out[0]["amountIncludingTax"], 88.5)
+        self.assertEqual(skipped, [])
+
     def test_发票清洗_凭证字号带期间前缀(self):
         # 实测：发票 voucherNo 与日记账同格式「202611 记-1」，期间前缀必须拆掉再回链
         row = {"feature": 2, "electCode": "26352000002785939726", "date": "2026-11-05",
@@ -585,6 +734,32 @@ class ModuleMapperTest(unittest.TestCase):
         out = clean_invoices([row])
         self.assertEqual(out[0]["voucherPeriod"], "202611")
         self.assertEqual(out[0]["voucherNo"], "记-1")
+
+    def test_推送体带费用单据(self):
+        """费用小票不在发票里、也不丢：build_payload 收 expenses 并随推送体发送。"""
+        ledger = {
+            "accounts": [dict(ACCOUNT_ROW, id="a1", number="1001", name="库存现金"),
+                         dict(ACCOUNT_ROW, id="a2", number="6601", name="销售费用", groupName="期间费用")],
+            "acct_classes": [{"name": n} for n in ("资产", "负债", "所有者权益", "成本", "损益")],
+            "vouchers": [VOUCHER_ROW],
+            "balances": [],
+            "invoices": [],
+            "expenses": [{"feature": 3, "number": "292520261000044607", "date": "2026-08-21",
+                          "type": 17, "code": "L01", "amount": "0", "taxAmount": "112334.04",
+                          "totalAmount": "112334.04", "taxRate": "100", "deducted": True,
+                          "remark": "一般贸易照章征税", "voucherNo": "202608 记-5", "yearPeriod": 202608}],
+            "info": {"PERIOD": "202501", "CURPERIOD": "202501"},
+            "init": {},
+            "start_period": "202501",
+        }
+        payload = JdyAdapter().build_payload(ledger, {
+            "companyName": "某公司", "standardAuto": True,
+            "accountStandard": "SMALL_BUSINESS", "vatType": "SMALL_SCALE"})
+        self.assertEqual(len(payload.expenses), 1)
+        self.assertEqual(payload.invoices, [])
+        body = payload.to_push_body()
+        self.assertEqual(body["expenses"][0]["billNumber"], "292520261000044607")
+        self.assertEqual(body["expenses"][0]["reason"], "海关缴款书")
 
     def test_出纳账户清洗_类型与期初(self):
         rows = [{"id": "1", "number": "001", "name": "库存现金", "type": 1,

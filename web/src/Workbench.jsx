@@ -45,6 +45,7 @@ function StatusCell({ st, onFailDetail }) {
   if (st.state === "ok") {
     const extra = [
       st.invoices ? `发票 ${st.invoices}` : null,
+      st.expenses ? `费用单据 ${st.expenses}` : null,
       st.journals ? `日记账 ${st.journals}` : null,
       st.assets ? `资产 ${st.assets}` : null,
     ].filter(Boolean).join(" · ");
@@ -452,7 +453,7 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
         if (d && d.notice) message.info(d.notice, 8);
         if (d && Array.isArray(d.warnings)) d.warnings.forEach((w) => message.warning(w, 10));
         done += 1;
-        setStatus((s) => ({ ...s, [a.acctId]: { state: "ok", invoices: (d && d.invoices) || 0, journals: (d && d.journals) || 0, assets: (d && d.assets) || 0 } }));
+        setStatus((s) => ({ ...s, [a.acctId]: { state: "ok", invoices: (d && d.invoices) || 0, expenses: (d && d.expenses) || 0, journals: (d && d.journals) || 0, assets: (d && d.assets) || 0 } }));
         // 已导入标记同步进列表：工具栏计数、名称旁 tag、勾选状态即时更新（不必等重新加载）
         setAccounts((list) => list.map((x) => (x.acctId === a.acctId ? { ...x, imported: true } : x)));
         setSelected((ids) => ids.filter((id) => id !== a.acctId));

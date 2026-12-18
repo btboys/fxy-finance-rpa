@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 
+from ...core.errors import BridgeError, SessionError
+
 
 def _voucher_no(value) -> str:
     """凭证字号归一为「字-编号」：服务端 VoucherJdyImportVo 固定按 "-" 拆分并 parseInt 编号，
@@ -173,12 +175,12 @@ def clean_subjects(accounts: list[dict], class_name_by_id: dict[str, str],
             joined = "/".join(dict.fromkeys(str(c) for c in cur if str(c).upper() != "RMB"))
             if joined:
                 vo["currencyAccounting"] = joined
-        # 数量核算：开启后凭证分录才有数量/单价，科目必须同步「计量单位」，
-        # 否则目标账套科目未开启数量核算，凭证却带数量，口径不一致（服务端 unit 即数量核算）
-        if row.get("qtyAuxEnabled") is True:
-            unit = str(row.get("unit") or "").strip()
-            if unit:
-                vo["unit"] = unit
+        # 数量核算：目标账套是「数量核算开关 + 可选计量单位」两件事，精斗云可以只开数量核算不填单位，
+        # 只传 unit 会把这类科目迁成未开数量核算（凭证数量/单价随之丢失），故开关单独传递。
+        vo["quantityAccounting"] = row.get("qtyAuxEnabled") is True
+        unit = str(row.get("unit") or "").strip()
+        if vo["quantityAccounting"] and unit:
+            vo["unit"] = unit
         if row.get("cash") is True:
             vo["cash"] = "是"
         cash_flow_in = str(row.get("cashFlowInName") or "").strip()
@@ -416,6 +418,12 @@ _FXY_CATEGORY_RENAMES = {
 # 精斗云发票状态：1正常 2红冲 3作废 4异常
 _JDY_INVOICE_STATES = {1: "正常", 2: "全额红冲", 3: "作废"}
 
+# 精斗云「费用小票」页签的票种 id（与发票票种不是同一套字典，实测 type=17 为海关缴款书）。
+# 只收录实测确认过的，未知 id 走备注兜底。
+_JDY_FEE_CATEGORIES = {
+    17: "海关缴款书",
+}
+
 
 def _invoice_category(row: dict) -> str | None:
     cate = _number(row.get("cateGory"))
@@ -435,16 +443,23 @@ def _invoice_voucher_period(row: dict) -> str | None:
 def clean_invoices(rows: list[dict]) -> list[dict]:
     """精斗云发票行 -> 导入发票字段（服务端 InvoiceJdyImportVo，英文键，一票一行）。
 
-    feature：1销项->OUT，2进项/3费用->IN；数电票号码（electCode）优先作为发票号码；
-    无号码行（如无票收入）跳过。明细 entry 嵌套为 items；凭证回链带 yearPeriod + voucherNo。
+    feature：1销项->OUT，2进项->IN；3（费用小票）及其它方向跳过——费用小票走
+    clean_expenses 迁进纷析云「费用单据」，不能当进项发票。
+    数电票号码（electCode）优先作为发票号码；无号码行（如无票收入）跳过。
+    明细 entry 嵌套为 items；凭证回链带 yearPeriod + voucherNo。
     """
     out = []
     for row in rows:
+        feature = str(row.get("feature") or "").strip()
+        if feature not in ("1", "2"):
+            continue
         number = str(row.get("electCode") or "").strip() or str(row.get("number") or "").strip()
         if not number:
             continue
         vo = {
-            "type": "OUT" if str(row.get("feature")) == "1" else "IN",
+            "type": "OUT" if feature == "1" else "IN",
+            # 带上来源页签：服务端据此拦掉误投进发票的 feature=3（费用小票应走费用单据）
+            "feature": int(feature),
             "state": _JDY_INVOICE_STATES.get(_number(row.get("status")) or 1, "正常"),
             "tradeDate": str(row.get("date") or "").strip(),
             "invoiceNumber": number,
@@ -507,23 +522,111 @@ def clean_invoices(rows: list[dict]) -> list[dict]:
     return out
 
 
-def load_all_invoices(client, from_date: str, to_date: str, page_size: int = 100) -> list[dict]:
-    """翻页拉取全量发票（销项/进项/费用三个方向，客户端本地执行）。
+def load_all_invoices(client, from_date: str, to_date: str, page_size: int = 100,
+                      errors: list[str] | None = None) -> list[dict]:
+    """翻页拉取全量发票（销项/进项/费用小票三个方向，客户端本地执行）。
 
-    from_date/to_date 为 YYYYMMDD；单方向失败不阻断其他方向（由调用方决定降级）。
+    三个页签共用一个接口，用 feature 区分：1销项 2进项 3费用小票。调用方按 feature
+    分流：1/2 交 clean_invoices 做进销项，3 交 clean_expenses 做费用单据。
+
+    from_date/to_date 为 YYYYMMDD；单个方向失败不阻断其他方向，原因追加到 errors（传入列表时）。
+    会话失效（SessionError）仍向上抛——会话没了其他方向也拉不动。
     """
     all_rows: list[dict] = []
     for feature in (1, 2, 3):
-        page, total_page = 1, 1
-        while page <= total_page:
-            data = client.invoices(feature, from_date, to_date, page=page, page_size=page_size) or {}
-            rows = data.get("rows") or []
-            all_rows.extend(rows)
-            total_page = max(total_page, int(data.get("totalPage") or 1))
-            if not rows and page >= total_page:
-                break
-            page += 1
+        try:
+            page, total_page = 1, 1
+            while page <= total_page:
+                data = client.invoices(feature, from_date, to_date, page=page, page_size=page_size) or {}
+                rows = data.get("rows") or []
+                # 行内 feature 实测存在，缺失时按本次请求的方向补上，供分流使用
+                for row in rows:
+                    row.setdefault("feature", feature)
+                all_rows.extend(rows)
+                total_page = max(total_page, int(data.get("totalPage") or 1))
+                if not rows and page >= total_page:
+                    break
+                page += 1
+        except SessionError:
+            raise
+        except BridgeError as e:
+            if errors is not None:
+                errors.append(f"发票页签 {feature} 拉取失败：{e}")
     return all_rows
+
+
+def clean_expenses(rows: list[dict], skipped: list[str] | None = None) -> list[dict]:
+    """精斗云费用小票行（feature=3）-> 纷析云费用单据字段（服务端 ExpenseJdyImportVo，英文键）。
+
+    精斗云费用小票只有票面信息（票种/号码/日期/价税合计/可抵扣税额/影像），
+    没有费用类型、结算方式、事由，所以：
+    - 金额：价税合计 -> 单据金额(含税)（价税合计缺失时退不含税金额 `amount`）；
+    - 可抵税额：优先取用户手填的 `deduction`（列表里「可抵扣税额」列），没有再退税额 `taxAmount`；
+      `deducted=false`（不可抵扣）或缺失时记 0，且不超过含税额；
+    - 费用类型/结算方式不由客户端决定（来源没有这两个维度），交由服务端按「其他」兜底或留空告警；
+    - 单据编号取票号，服务端按（账套+编号）幂等，重复推送不会重复建单；
+    - 事由取票种名（费用小票票种字典 -> 如「海关缴款书」），兜底备注、再兜底「费用小票」；
+    - 票种/对方单位/发票代码/税率/乘客等票面信息拼进备注，便于人工核对后改分类；
+    - 凭证回链：精斗云费用小票已生成凭证（voucherNo + yearPeriod），带上期间与字号，
+      服务端按期间+字号挂到目标凭证，避免迁移后又在费用单据里重复生成一张。
+
+    跳过的行（无票号/无日期/金额非正）会把原因追加到 skipped（传入列表时），供导入结果告警展示。
+    """
+    out = []
+    for row in rows:
+        if str(row.get("feature") or "").strip() != "3":
+            continue
+        number = str(row.get("electCode") or "").strip() or str(row.get("number") or "").strip()
+        trade_date = str(row.get("date") or "").strip()
+        total = _number(row.get("totalAmount"))
+        if total is None:
+            total = _number(row.get("amount"))
+        if not number or not trade_date or not total or total <= 0:
+            if skipped is not None:
+                reason = "缺少票号" if not number else ("缺少开票日期" if not trade_date else "价税合计非正")
+                skipped.append(f"费用小票 {number or '(无票号)'} 未迁移：{reason}")
+            continue
+        # 可抵税额：用户手填的「可抵扣税额」（deduction）优先，其次税额（taxAmount）
+        tax = _number(row.get("deduction"))
+        if not tax:
+            tax = 0.0 if row.get("deducted") is False else (_number(row.get("taxAmount")) or 0.0)
+        category = _JDY_FEE_CATEGORIES.get(int(_number(row.get("type")) or 0))
+        vo = {
+            "billNumber": number,
+            "billDate": trade_date,
+            "reason": category or "",
+            "amountIncludingTax": total,
+            "deductibleTax": min(max(tax, 0.0), total),
+        }
+        # 实测费用小票 voucherNo 与日记账/发票同格式「202608 记-5」，拆前缀后带 yearPeriod
+        parsed_period, parsed_no = _split_journal_voucher_no(str(row.get("voucherNo") or "").strip())
+        period = parsed_period or _invoice_voucher_period(row)
+        if parsed_no and period:
+            vo["voucherNo"] = parsed_no
+            vo["voucherPeriod"] = period
+        notes = []
+        customer = str(row.get("customName") or "").strip()
+        if customer:
+            notes.append(customer)
+        passenger = str(row.get("passenger") or "").strip()
+        if passenger:
+            notes.append(f"乘客{passenger}")
+        remark = str(row.get("remark") or "").strip()
+        if not vo["reason"]:
+            # 票种不在字典里时用备注当事由（保留原始描述，方便人工改分类），备注就不再重复进 note
+            vo["reason"] = remark or "费用小票"
+        elif remark:
+            notes.append(remark)
+        code = str(row.get("code") or "").strip()
+        if code:
+            notes.append(f"发票代码{code}")
+        rate = _number(row.get("taxRate"))
+        if rate:
+            notes.append(f"税率{rate:g}%")
+        if notes:
+            vo["note"] = "；".join(dict.fromkeys(notes))
+        out.append(vo)
+    return out
 
 
 # ---------------------------------------------------------------------------

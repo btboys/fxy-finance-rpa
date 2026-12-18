@@ -24,6 +24,7 @@ from .mapper import (
     clean_assets,
     clean_balances,
     clean_cashier_accounts,
+    clean_expenses,
     clean_invoices,
     clean_journals,
     clean_subjects,
@@ -365,15 +366,22 @@ class JdyAdapter(PlatformAdapter):
 
     def _fetch_optional_modules(self, from_period: str, to_period: str,
                                 cur_period: str = "", accounts: list | None = None) -> dict:
-        """发票 / 出纳账户 / 日记账 / 资产（可选模块，失败降级为空并保留原因）。"""
-        out: dict = {"invoices": [], "cashier_accounts": [], "journals": [], "journal_begin": {},
+        """发票 / 费用单据 / 出纳账户 / 日记账 / 资产（可选模块，失败降级为空并保留原因）。"""
+        out: dict = {"invoices": [], "expenses": [], "cashier_accounts": [], "journals": [], "journal_begin": {},
                      "asset_types": [], "assets": [], "asset_depts": [],
                      "asset_subject_map": {}, "asset_entry_period": ""}
         # 发票按开票日期（YYYYMMDD）查询：启用期间月初 → 查询截止月月末
         inv_from = from_period + "01"
         inv_to = to_period + f"{calendar.monthrange(int(to_period[:4]), int(to_period[4:6]))[1]:02d}"
         try:
-            out["invoices"] = load_all_invoices(self.client, inv_from, inv_to)
+            # 单方向失败只丢该方向的数据，原因走告警；会话失效仍向上抛
+            invoice_errors: list[str] = []
+            invoice_rows = load_all_invoices(self.client, inv_from, inv_to, errors=invoice_errors)
+            # 三个页签共用一个接口：销项/进项（feature 1/2）迁发票，费用小票（feature 3）迁费用单据
+            out["invoices"] = [r for r in invoice_rows if str(r.get("feature") or "") != "3"]
+            out["expenses"] = [r for r in invoice_rows if str(r.get("feature") or "") == "3"]
+            if invoice_errors:
+                out["invoices_error"] = "；".join(invoice_errors)
         except SessionError:
             raise
         except BridgeError as e:
@@ -455,6 +463,15 @@ class JdyAdapter(PlatformAdapter):
             residual = residual_budget_vouchers(vouchers, budget_codes)
             if residual:
                 warnings.append("政府会计：清洗后仍有凭证引用预算科目，请核对：" + "、".join(residual))
+        # 费用小票：清洗阶段被跳过的行逐个留原因（数量少也让人知道），发票页签拉取失败同样要提示
+        expense_skips: list[str] = []
+        expenses = clean_expenses(ledger.get("expenses") or [], expense_skips)
+        warnings.extend(expense_skips[:10])
+        if len(expense_skips) > 10:
+            warnings.append(f"费用小票另有 {len(expense_skips) - 10} 张未迁移，详见导入日志")
+        invoices_error = str(ledger.get("invoices_error") or "").strip()
+        if invoices_error:
+            warnings.append(f"发票拉取降级：{invoices_error}")
         return ImportPayload(
             company_name=opts["companyName"],
             subjects=subjects,
@@ -464,6 +481,7 @@ class JdyAdapter(PlatformAdapter):
             account_standard=standard,
             enable_date=enable_date,
             invoices=clean_invoices(ledger.get("invoices") or []),
+            expenses=expenses,
             cashier_accounts=clean_cashier_accounts(
                 ledger.get("cashier_accounts") or [], ledger.get("journal_begin") or {}
             ),

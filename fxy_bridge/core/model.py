@@ -19,6 +19,7 @@ class ImportPayload:
     account_standard: str = "SMALL_BUSINESS"
     enable_date: str | None = None  # 来源账套启用日期（ISO），服务端据此建账套启用期间
     invoices: list[dict] = field(default_factory=list)          # 发票模块（可选）
+    expenses: list[dict] = field(default_factory=list)          # 费用单据模块（可选，来源「费用小票」）
     cashier_accounts: list[dict] = field(default_factory=list)  # 出纳账户（可选，日记账依赖）
     journals: list[dict] = field(default_factory=list)          # 日记账流水（可选）
     asset_types: list[dict] = field(default_factory=list)       # 资产类别（可选）
@@ -41,6 +42,8 @@ class ImportPayload:
             body["enableDate"] = self.enable_date
         if self.invoices:
             body["invoices"] = self.invoices
+        if self.expenses:
+            body["expenses"] = self.expenses
         if self.cashier_accounts:
             body["cashierAccounts"] = self.cashier_accounts
         if self.journals:

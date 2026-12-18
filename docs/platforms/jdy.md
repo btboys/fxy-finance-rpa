@@ -316,6 +316,9 @@ app-token: <token>
 ```
 
 `level` 决定缩进；`detail=false` 表示该科目有下级；`itemClassId>0` 或 `*Enabled` 表示启用辅助核算。
+`qtyAuxEnabled:true` 表示开启数量核算，`unit` 是计量单位名——**两者独立**：精斗云允许只开数量核算不填单位（`unit` 为 `""`），
+所以推送纷析云时数量核算开关单独走 `quantityAccounting`（服务端 `fxy_financial_subject.quantity_accounting`），
+不能只靠 `unit` 非空判断，否则这批科目迁过去会变成未开数量核算、凭证数量/单价一起丢失。
 
 ### 4.1 政府会计（仅迁移财务会计）
 
@@ -502,9 +505,39 @@ POST /vat/v1/invoice-list
 | `voucherId` / `voucherNo` / `yearPeriod` | 关联凭证（yearPeriod>0 时为凭证所属期间 YYYYMM） |
 | `remark` / `batchRemark` / `source` / `originator` | 备注 / 批量备注 / 来源（1 手工录入…6 智能取票）/ 制单人 |
 
-客户端映射（`mapper.clean_invoices`）：`feature 1→OUT，2/3→IN`；票种 id→纷析云 `newCategory`
+客户端映射（`mapper.clean_invoices`）：`feature 1→OUT，2→IN`；票种 id→纷析云 `newCategory`
 （数电发票（…）→数电票（…））；`status 1/2/3→正常/全额红冲/作废`；数电号码优先作为发票号码；
 无号码行（无票收入等）跳过；凭证回链带 `yearPeriod + voucherNo`。
+
+**费用小票（`feature 3`）迁纷析云「费用单据」**（不走发票）：三个页签共用一个接口，
+`load_all_invoices` 全拉回来后按 feature 分流——1/2 交 `clean_invoices`，3 交 `clean_expenses`。
+实测一行（齐鑫账套，票种 `type=17` 海关缴款书）：
+
+```json
+{"feature":3,"number":"292520261000044607","date":"2026-08-21","type":17,"code":"L01",
+ "amount":"0","taxAmount":"112334.04","totalAmount":"112334.04","taxRate":"100","deducted":true,
+ "deduction":"","passenger":"","remark":"一般贸易照章征税…交易流水号2026082100007812",
+ "voucherNo":"202608 记-5","yearPeriod":202608,"fileName":"44607-L01.pdf"}
+```
+
+- 费用小票的票种 id 与发票票种**不是同一套字典**（`type=17` 为海关缴款书，见 `_JDY_FEE_CATEGORIES`）；
+  `amount` 是不含税金额，`taxAmount` 是税额，`totalAmount` 是价税合计，
+  `deduction` 是列表里「可抵扣税额」列（用户手填，常为空）。
+- 映射：单据编号←票号、单据日期←`date`、单据金额(含税)←`totalAmount`（缺失退 `amount`）、
+  **可抵税额←`deduction` 优先**（手填值），没有才退 `taxAmount`（`deducted=false` 记 0），且不超过含税额；
+  事由←票种名（未知票种退备注、再退「费用小票」）；备注←票种/对方单位/乘客/发票代码/税率；
+  凭证回链带 `yearPeriod + voucherNo`，服务端按「期间+字号」挂到已导入凭证，避免重复生成凭证。
+- **精斗云没有费用类型/结算方式/部门/收款人**：客户端不臆造，服务端按名称取目标账套的「其他」，
+  没有「其他」就留空并告警（不再静默退到第一条可选值——工会等模板没有「其他」，
+  静默兜底会把费用单记到完全无关的分类上）。迁移结果会提示「按其他分类导入 N 张」，
+  生成凭证前请先核对分类。
+- 清洗阶段被跳过的行（无票号/无开票日期/价税合计非正）会在导入结果里逐条提示原因，不再静默丢。
+- 三个页签按方向隔离失败：单个方向拉取报错只丢该方向的数据并告警，其余方向照常迁移；
+  会话失效仍整体中止。
+- **已用旧版本迁过的账套**里可能留着一张误落的「进项发票」（海关缴款书等）：代码无从感知旧账套，
+  需要人工删掉，或用新版本重新导入一次（费用小票会落到费用单据并挂上原凭证）。
+- 服务端侧对 `feature=3` 有兜底拦截：即使有旧客户端把费用小票放进 `invoices` 推送，
+  发票导入也会跳过并记警告，不会写成进项发票。
 
 ## 5.4 出纳账户与日记账（已接入迁移）
 
@@ -639,8 +672,9 @@ python3 -m fxy_bridge desktop                       # 桌面窗口（需 pywebvi
    云会计 > 云财贸/云财务/云代账 > 泛匹配（**排除进销存**）；进销存落在 `vip2.jdy.com`（scm 集群），
    进错产品后调 `/acct/bu.do?m=list` 只会拿到网关 5xx HTML 错误页。
    进入服务后以落点域名作为产品域（`vip_base`），并用 `findCurrentEmp` 是否返回记账口径 JSON 判定产品。
-7. 发票/日记账迁移不含附件（发票 PDF/影像、流水回单图片）与辅助核算维度展开；
-   发票凭证回链按「期间+字号」匹配，来源未生成凭证的发票不带关联。
+7. 发票/日记账/费用单据迁移不含附件（发票 PDF/影像、流水回单图片、费用小票影像）；
+   发票与费用单据的凭证回链按「期间+字号」匹配，来源未生成凭证的不带关联。
+   费用单据没有费用类型/结算方式/部门/收款人来源，统一落「其他」。
 8. 同名产品会话 cookie 会跨域并存（`vip2` 与 `vip1-hz` 都有 `app-token`），
    `jar.get(name)` 此时抛 `CookieConflictError`：取 cookie 一律走 `JdyClient._cookie()`，
    清会话时清掉**所有** `*.jdy.com` 上的产品会话 cookie。
