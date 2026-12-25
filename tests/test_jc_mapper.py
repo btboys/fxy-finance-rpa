@@ -6,6 +6,7 @@
 import unittest
 
 from fxy_bridge.platforms.jc.mapper import (
+    aux_categories,
     budget_codes,
     clean_balances,
     clean_subjects,
@@ -41,6 +42,7 @@ class SubjectTest(unittest.TestCase):
         self.assertEqual(by_code["1001"]["balanceDirection"], "借")
         self.assertEqual(by_code["2202"]["balanceDirection"], "贷")
         self.assertEqual(by_code["2202"]["auxiliaryAccounting"], "客户")
+        self.assertEqual(aux_categories({"isCalcCustomer": True, "isCalcInventory": True}), ["客户", "存货"])
         self.assertTrue(by_code["1002001"]["quantityAccounting"])
         self.assertNotIn("8001", by_code)   # 预算会计科目不迁移
 
@@ -49,8 +51,8 @@ class SubjectTest(unittest.TestCase):
         flags = subject_aux_flags(SUBJECTS)
         self.assertTrue(flags["1002001"]["quantity"])
         self.assertTrue(flags["2202"]["aux"])
-        # 只有数量/外币分录才补拉凭证明细；辅助核算维度不迁移，不为此多打请求
-        self.assertFalse(needs_detail({"accountCodeName": "2202 应付账款"}, flags))
+        # 数量/外币/辅助核算维度都要从明细接口取，列表口径没有
+        self.assertTrue(needs_detail({"accountCodeName": "2202 应付账款"}, flags))
         self.assertTrue(needs_detail({"accountCodeName": "1002001 银行存款-招商银行"}, flags))
         self.assertFalse(needs_detail({"accountCodeName": "1001 库存现金"}, flags))
         self.assertEqual(entry_code({"accountCodeName": "5602002 管理费用-基本社会保险费"}), "5602002")
@@ -112,6 +114,13 @@ class VoucherTest(unittest.TestCase):
         self.assertEqual(out[0]["单价"], 50.0)
         self.assertEqual(out[0]["币种"], "USD")
         self.assertEqual(out[0]["原币金额"], 28.0)
+
+    def test_clean_vouchers_with_aux_dimension(self):
+        detail = {"entrys": [{"summary": "销售", "accountCode": "1405", "accountGradeName": "库存商品",
+                              "amountDr": 500.0, "quantity": 2.0, "inventoryCode": "KCSP0001",
+                              "inventoryName": "水果"}]}
+        out = clean_vouchers([self.DOC], {"1": detail}, subject_aux={"1405": ["存货"]})
+        self.assertEqual(out[0]["科目"], "1405_KCSP0001 库存商品_水果")
 
     def test_budget_entries_dropped_and_whole_voucher_skipped(self):
         doc = {"docId": 2, "docType": "记", "docCode": "00007", "voucherDate": "2020-01-31",

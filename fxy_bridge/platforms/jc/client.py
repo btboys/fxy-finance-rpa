@@ -26,6 +26,7 @@ import base64
 import hashlib
 import json
 import os
+import time
 from typing import Any
 
 from ...core import http
@@ -38,6 +39,10 @@ HOST_HEADER = "jcdz.jcszfw.com"
 PASSWORD_SALT = "*the3Kingdom*"
 CLIENT_VERSION = "v1.0.63"
 VOUCHER_PAGE_SIZE = 200
+# 金财按用户做接口频率控制（实测 1 次/秒附近可稳定，突发会返回 505057）；
+# 逐张拉凭证明细时按 DETAIL_INTERVAL 节流，撞限流再退避重试。
+RATE_LIMIT_CODE = "505057"
+DETAIL_INTERVAL = 1.1
 
 
 class JcClient:
@@ -65,12 +70,21 @@ class JcClient:
     def _post(self, path: str, body: Any = None, token: str | None = None,
               ignore_result: bool = False) -> Any:
         headers = {"token": token} if token is not None else None
-        r = self.s.post(BASE + path, data=json.dumps(body or {}), headers=headers,
-                        timeout=self.timeout, verify=self.verify_tls)
-        try:
-            data = r.json()
-        except ValueError:
-            raise BridgeError(f"金财接口返回非 JSON（{path}，HTTP {r.status_code}）", str(r.status_code), r.text[:200])
+        data: dict = {}
+        for attempt in range(4):
+            r = self.s.post(BASE + path, data=json.dumps(body or {}), headers=headers,
+                            timeout=self.timeout, verify=self.verify_tls)
+            try:
+                data = r.json()
+            except ValueError:
+                raise BridgeError(f"金财接口返回非 JSON（{path}，HTTP {r.status_code}）", str(r.status_code),
+                                  r.text[:200])
+            error = data.get("error") or {}
+            if data.get("result") is False and str(error.get("code")) == RATE_LIMIT_CODE:
+                if attempt < 3:            # 撞频率限制：退避后重试，别把整账导入打挂
+                    time.sleep(5 * (attempt + 1))
+                    continue
+            break
         if data.get("result") is False:
             error = data.get("error") or {}
             message = error.get("message") or "金财接口调用失败"

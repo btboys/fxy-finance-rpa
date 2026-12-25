@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import os
 import re
+import time
 
 from ...core.credentials import STORE as CRED_STORE
 from ...core.errors import BridgeError, SessionError
 from ...core.model import ImportPayload
 from ...core.standard import detect_standard
 from ..base import LoginField, PlatformAdapter, PlatformMeta
-from .client import JcClient
+from .client import DETAIL_INTERVAL, JcClient
 from .mapper import (
     budget_codes,
     clean_balances,
@@ -189,6 +190,7 @@ class JcAdapter(PlatformAdapter):
             "balances": balances,
             "vouchers": vouchers["docs"],
             "voucher_details": vouchers["details"],
+            "voucher_detail_error": vouchers.get("detail_error") or "",
             "voucher_range": [enable_period, end_period],
         }
 
@@ -207,11 +209,28 @@ class JcAdapter(PlatformAdapter):
             page += 1
         code_flags = subject_aux_flags(subjects_raw)
         details: dict[str, dict] = {}
+        detail_error = ""
+        failed, last_error = 0, ""
         for doc in docs:
-            if any(needs_detail(entry, code_flags) for entry in doc.get("entrys") or []):
-                detail = self.client.voucher(doc.get("docId"))
-                details[str(doc.get("docId"))] = detail
-        return {"docs": docs, "details": details}
+            if detail_error:
+                break
+            if not any(needs_detail(entry, code_flags) for entry in doc.get("entrys") or []):
+                continue
+            time.sleep(DETAIL_INTERVAL)   # 金财按用户限流（505057），逐张拉明细要节流
+            try:
+                details[str(doc.get("docId"))] = self.client.voucher(doc.get("docId"))
+                continue
+            except SessionError:
+                raise
+            except BridgeError as e:
+                # 明细只是数量/外币维度的补料：单张失败跳过，连续失败或撞限流才整体降级
+                failed += 1
+                last_error = str(e)
+                if "频率" in last_error or failed >= 10:
+                    break
+        if failed:
+            detail_error = f"{failed} 张凭证明细拉取失败（{last_error[:120]}）"
+        return {"docs": docs, "details": details, "detail_error": detail_error}
 
     def build_payload(self, ledger: dict, opts: dict) -> ImportPayload:
         subjects_raw = ledger.get("subjects") or []
@@ -227,7 +246,12 @@ class JcAdapter(PlatformAdapter):
         warnings: list[str] = []
         skipped: list[str] = []
         balances = clean_balances(ledger.get("balances") or [], budget)
-        vouchers = clean_vouchers(docs, ledger.get("voucher_details") or {}, warnings, budget, skipped)
+        subject_aux = {code: flags["aux"] for code, flags in subject_aux_flags(subjects_raw).items()
+                       if flags.get("aux")}
+        vouchers = clean_vouchers(docs, ledger.get("voucher_details") or {}, warnings, budget, skipped,
+                                  subject_aux)
+        if ledger.get("voucher_detail_error"):
+            warnings.append("凭证明细拉取降级（数量/外币维度可能不完整）：" + str(ledger["voucher_detail_error"]))
 
         # 准则：账套 sysOrg 的枚举名最准（能区分 2019 新旧准则），识别不出再退回结构识别
         standard_name = ledger.get("standard_name") or ""

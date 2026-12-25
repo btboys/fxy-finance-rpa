@@ -31,6 +31,16 @@ AUX_FLAGS = {
     "isCalcInventory": "存货",
 }
 
+# 分录上的辅助核算维度字段（金财把维度直接摊在分录上：customerCode/customerName…）
+AUX_ENTRY_FIELDS = {
+    "客户": ("customerCode", "customerName"),
+    "供应商": ("supplierCode", "supplierName"),
+    "部门": ("departmentCode", "departmentName"),
+    "职员": ("personCode", "personName"),
+    "项目": ("projectCode", "projectName"),
+    "存货": ("inventoryCode", "inventoryName"),
+}
+
 _DIRECTION = {0: "借", 1: "贷"}
 
 
@@ -78,6 +88,16 @@ def budget_codes(rows: list[dict], type_names: dict | None = None) -> set[str]:
     return codes
 
 
+def aux_categories(row: dict) -> list[str]:
+    """科目的辅助核算类别（顺序即凭证「科目_辅助编码」的拼接顺序，两侧必须一致）。
+
+    自定义辅助核算（isExCalc1..10）没有类别名可查，按序号占位。
+    """
+    out = [name for flag, name in AUX_FLAGS.items() if row.get(flag)]
+    out.extend(f"自定义{i}" for i in range(1, 11) if row.get(f"isExCalc{i}"))
+    return out
+
+
 def clean_subjects(rows: list[dict], type_names: dict | None = None) -> list[dict]:
     """科目行 -> 导入科目字段（预算会计科目不迁移）。"""
     out = []
@@ -93,9 +113,7 @@ def clean_subjects(rows: list[dict], type_names: dict | None = None) -> list[dic
             "type": type_name,
             "balanceDirection": _direction(row.get("balanceDirection")),
         }
-        aux = [name for flag, name in AUX_FLAGS.items() if row.get(flag)]
-        # 自定义辅助核算（isExCalc1..10）没有类别名可查，按序号占位后由告警提示
-        aux.extend(f"自定义{i}" for i in range(1, 11) if row.get(f"isExCalc{i}"))
+        aux = aux_categories(row)
         if aux:
             vo["auxiliaryAccounting"] = "/".join(dict.fromkeys(aux))
         if row.get("isCalcQuantity"):
@@ -111,9 +129,7 @@ def subject_aux_flags(rows: list[dict]) -> dict[str, dict]:
         code = str(row.get("code") or "").strip()
         if not code:
             continue
-        aux = [name for flag, name in AUX_FLAGS.items() if row.get(flag)]
-        if any(row.get(f"isExCalc{i}") for i in range(1, 11)):
-            aux.append("自定义")
+        aux = aux_categories(row)
         out[code] = {
             "aux": aux,
             "quantity": bool(row.get("isCalcQuantity")),
@@ -123,10 +139,10 @@ def subject_aux_flags(rows: list[dict]) -> dict[str, dict]:
 
 
 def needs_detail(entry: dict, code_flags: dict[str, dict]) -> bool:
-    """分录是否需要拉凭证明细：只有数量/外币维度要补（辅助核算维度不迁移，拉明细也没用）。"""
+    """分录是否需要拉凭证明细：数量/外币/辅助核算维度只在明细接口里返回，列表口径没有。"""
     code = entry_code(entry)
     flags = code_flags.get(code) or {}
-    return bool(flags.get("quantity") or flags.get("currency"))
+    return bool(flags.get("quantity") or flags.get("currency") or flags.get("aux"))
 
 
 def entry_code(entry: dict) -> str:
@@ -184,9 +200,24 @@ def voucher_no(doc: dict) -> str:
     return f"{word}-{number}"
 
 
+def entry_aux_items(entry: dict, categories: list[str]) -> list[tuple[str, str]]:
+    """分录辅助核算维度 -> [(编码, 名称)]，按科目声明的类别顺序取。"""
+    items = []
+    for category in categories:
+        fields = AUX_ENTRY_FIELDS.get(category)
+        if not fields:
+            continue
+        code = str(entry.get(fields[0]) or "").strip()
+        name = str(entry.get(fields[1]) or "").strip()
+        if code or name:
+            items.append((code or name, name or code))
+    return items
+
+
 def clean_vouchers(docs: list[dict], details: dict[str, dict] | None = None,
                    warnings: list[str] | None = None, budget: set[str] | None = None,
-                   skipped: list[str] | None = None) -> list[dict]:
+                   skipped: list[str] | None = None,
+                   subject_aux: dict[str, list[str]] | None = None) -> list[dict]:
     """凭证 -> 每分录一行的导入字段。
 
     docs 为列表接口返回的凭证（分录已带摘要/科目/金额），details 为需要明细的凭证
@@ -194,6 +225,7 @@ def clean_vouchers(docs: list[dict], details: dict[str, dict] | None = None,
     """
     details = details or {}
     budget = budget or set()
+    aux_order = subject_aux or {}
     warnings = warnings if warnings is not None else []
     out = []
     dropped = 0
@@ -207,7 +239,12 @@ def clean_vouchers(docs: list[dict], details: dict[str, dict] | None = None,
             if detail:
                 code = str(line.get("accountCode") or "").strip()
                 name = str(line.get("accountGradeName") or line.get("accountName") or "").strip()
-                subject = f"{code} {name}".strip()
+                aux_items = entry_aux_items(line, aux_order.get(code) or [])
+                if aux_items:
+                    subject = (f"{code}_{'_'.join(c for c, _ in aux_items)} "
+                               f"{name}_{'_'.join(n for _, n in aux_items)}").strip()
+                else:
+                    subject = f"{code} {name}".strip()
             else:
                 subject = str(line.get("accountCodeName") or "").strip()
                 code = entry_code(line)
