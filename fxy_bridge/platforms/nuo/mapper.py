@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import re
 
+from ...core.numbers import num as _num
+
 # 诺诺 subjectType -> 类别名（account/subject/type/list 实测）
 SUBJECT_TYPES = {1: "资产", 2: "负债", 3: "权益", 4: "成本", 5: "损益"}
 
@@ -20,13 +22,6 @@ SUBJECT_TYPES = {1: "资产", 2: "负债", 3: "权益", 4: "成本", 5: "损益"
 AUX_CATEGORY_MAP = {"员工": "职员"}
 
 _DIRECTION = {1: "借", 2: "贷"}
-
-
-def _num(value) -> float:
-    try:
-        return float(str(value).strip() or 0)
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _direction(value) -> str:

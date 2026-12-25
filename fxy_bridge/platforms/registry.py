@@ -35,7 +35,7 @@ def list_platforms() -> list[dict]:
     return [c.meta.to_dict() for c in metas]
 
 
-# 内置平台：诺诺云代账 / 精斗云 / 柠檬云（导入即注册）
+# 内置平台：诺诺云代账 / 精斗云 / 柠檬云 / 金财代账（导入即注册）
 from .jc.adapter import JcAdapter  # noqa: E402
 from .jdy.adapter import JdyAdapter  # noqa: E402
 from .nmy.adapter import NmyAdapter  # noqa: E402

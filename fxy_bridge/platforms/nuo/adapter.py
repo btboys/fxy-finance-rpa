@@ -18,6 +18,8 @@ import re
 from ...core.credentials import STORE as CRED_STORE
 from ...core.errors import BridgeError, SessionError
 from ...core.model import ImportPayload
+from ...core.numbers import num as _num
+from ...core.periods import add_months as _add_months
 from ...core.standard import detect_standard
 from ..base import LoginField, PlatformAdapter, PlatformMeta
 from .client import NuoClient
@@ -466,7 +468,6 @@ class NuoAdapter(PlatformAdapter):
         )
 
 
-
 def _journal_begins(batch: list[dict], accounts: list[dict]) -> dict[str, float]:
     """从首窗的「期初余额」行（dataType=1）取各出纳账户的期初余额。"""
     out: dict[str, float] = {}
@@ -482,20 +483,6 @@ def _journal_begins(batch: list[dict], accounts: list[dict]) -> dict[str, float]
             out[str(account.get("bankInfoSettingsId"))] = begin
     return out
 
-def _num(value) -> float:
-    try:
-        return float(str(value).strip() or 0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-
-def _add_months(period: str, months: int) -> str:
-    """期间 YYYY-MM 加若干月（凭证查询范围要覆盖未结账期间）。"""
-    if not re.match(r"^\d{4}-\d{2}$", period or ""):
-        return period
-    year, month0 = divmod(int(period[:4]) * 12 + int(period[5:7]) - 1 + months, 12)
-    return f"{year:04d}-{month0 + 1:02d}"
 
 def _half_year_windows(start_period: str, end_period: str) -> list[tuple[str, str]]:
     """期间区间 -> [(dateFrom, dateTo)]，每段不超过 6 个月（日记账接口的硬限制）。"""

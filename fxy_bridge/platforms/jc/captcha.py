@@ -130,7 +130,7 @@ def solve_block_x(canvas_png: bytes, block_png: bytes, block_y: int | None = Non
         row, up, down = gray[y], gray[max(0, y - 1)], gray[min(ch - 1, y + 1)]
         for x in range(cw):
             left, right = row[max(0, x - 1)], row[min(cw - 1, x + 1)]
-            grad[y][x] = min(255, abs(right - left) + abs(down[y] - up[y]))
+            grad[y][x] = min(255, abs(right - left) + abs(down[x] - up[x]))
     ys = [block_y] if block_y is not None else range(0, ch - bh + 1)
     best_score, best_x = -1.0, 0
     for oy in ys:

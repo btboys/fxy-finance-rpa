@@ -29,6 +29,8 @@ import os
 import time
 from typing import Any
 
+import requests
+
 from ...core import http
 from ...core.errors import BridgeError, SessionError
 from .captcha import solve_block_x
@@ -72,8 +74,11 @@ class JcClient:
         headers = {"token": token} if token is not None else None
         data: dict = {}
         for attempt in range(4):
-            r = self.s.post(BASE + path, data=json.dumps(body or {}), headers=headers,
-                            timeout=self.timeout, verify=self.verify_tls)
+            try:
+                r = self.s.post(BASE + path, data=json.dumps(body or {}), headers=headers,
+                                timeout=self.timeout, verify=self.verify_tls)
+            except requests.RequestException as e:
+                raise BridgeError(f"金财接口请求失败（{path}）：{e}", "NETWORK")
             try:
                 data = r.json()
             except ValueError:
@@ -107,7 +112,10 @@ class JcClient:
         block = _strip_data_uri(value.get("blockBase64") or "")
         if not canvas or not block:
             raise BridgeError("金财滑块验证码获取失败（返回为空）")
-        block_x = solve_block_x(canvas, block, value.get("blockY"))
+        try:
+            block_x = solve_block_x(canvas, block, value.get("blockY"))
+        except ValueError as e:
+            raise BridgeError(f"金财滑块验证码解析失败：{e}", "CAPTCHA_SOLVE")
         return {"nonce": value.get("nonceStr"), "blockX": block_x}
 
     def login(self, account: str, password: str) -> dict:
@@ -133,6 +141,8 @@ class JcClient:
             try:
                 data = self._post(API + "/edf/user/login", body, ignore_result=True)
             except BridgeError as e:
+                if _is_credential_error(e):
+                    raise          # 账号/密码错重试没有意义，还会加速风控
                 last_error = e
                 continue
             token = data.get("token")
@@ -210,11 +220,6 @@ class JcClient:
         self.sys_org = sys_org
         return {"token": token, "sysOrg": sys_org, "value": value}
 
-    def leave_account(self) -> None:
-        self.acct_token = None
-        self.acct_org_id = None
-        self.sys_org = {}
-
     # ---------- 账套内数据 ----------
 
     def period_date(self) -> dict:
@@ -245,8 +250,25 @@ class JcClient:
         return self._post(API + "/cw/pzgl/query", body, token=self._acct()) or {}
 
     def voucher(self, doc_id: Any) -> dict:
-        """单张凭证全量（含分录科目编码、数量/外币/辅助核算维度）。"""
+        """单张凭证全量（含分录科目编码、数量/外币/辅助核算维度）。
+
+        金财按用户限流（505057），这里内置 DETAIL_INTERVAL 节流，调用方按订单张循环即可。
+        """
+        time.sleep(DETAIL_INTERVAL)
         return self._post(API + "/cw/pz/findById", {"docId": doc_id}, token=self._acct()) or {}
+
+    def all_vouchers(self, start: str, end: str, page_size: int = VOUCHER_PAGE_SIZE) -> list[dict]:
+        """翻页拉取区间内全量凭证（分页留在 client，adapter/mapper 不各自实现）。"""
+        docs: list[dict] = []
+        page = 1
+        while True:
+            data = self.vouchers(start, end, page=page, page_size=page_size)
+            batch = data.get("docList") or []
+            docs.extend(batch)
+            info = data.get("page") or {}
+            if not batch or page >= int(info.get("totalPage") or 1):
+                return docs
+            page += 1
 
     def _acct(self) -> str:
         return self._check_token(self.acct_token)
@@ -293,6 +315,12 @@ class JcClient:
             pass
         self.token = None
         self.acct_token = None
+
+
+def _is_credential_error(error: BridgeError) -> bool:
+    """登录失败是否属于账号/密码错误（这类不重试）。"""
+    message = str(error)
+    return any(word in message for word in ("密码", "账号不存在", "用户不存在", "冻结", "锁定"))
 
 
 def _strip_data_uri(text: str) -> bytes:

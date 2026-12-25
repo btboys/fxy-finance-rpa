@@ -11,15 +11,14 @@
 from __future__ import annotations
 
 import os
-import re
-import time
 
 from ...core.credentials import STORE as CRED_STORE
 from ...core.errors import BridgeError, SessionError
 from ...core.model import ImportPayload
+from ...core.periods import add_months, is_period
 from ...core.standard import detect_standard
 from ..base import LoginField, PlatformAdapter, PlatformMeta
-from .client import DETAIL_INTERVAL, JcClient
+from .client import RATE_LIMIT_CODE, JcClient
 from .mapper import (
     budget_codes,
     clean_balances,
@@ -144,7 +143,6 @@ class JcAdapter(PlatformAdapter):
                     "standard": standard_from_report_name(
                         report.get("reportingSubCategoryName") or report.get("reportingCategoryName")
                     ),
-                    "locked": str(row.get("infoState") or "1") != "1",
                     "vatType": vat_type_from_enum(row.get("vatTaxpayer")),
                 }
             )
@@ -159,7 +157,7 @@ class JcAdapter(PlatformAdapter):
             raise BridgeError("该客户尚未建账（金财侧财务未初始化），无需导入", "NOT_INITIALIZED")
         dates = self.client.period_date()
         enable_period = str(dates.get("EnableDate") or "").strip()
-        if not re.match(r"^\d{4}-\d{2}$", enable_period):
+        if not is_period(enable_period):
             year, month = sys_org.get("enabledYear"), sys_org.get("enabledMonth")
             if not (year and month):
                 raise BridgeError("金财账套启用期间为空，无法导入", "NO_ENABLE_PERIOD")
@@ -175,7 +173,7 @@ class JcAdapter(PlatformAdapter):
         standard_names = {str(e.get("id")): e.get("name") for e in (enums.get("200002") or [])}
 
         balances = self.client.balances(int(enable_period[:4]))
-        end_period = _add_months(display_period, 3)
+        end_period = add_months(display_period, 3)
         vouchers = self._load_vouchers(enable_period, end_period, subjects_raw)
         return {
             "acct_id": org_id,
@@ -196,17 +194,7 @@ class JcAdapter(PlatformAdapter):
 
     def _load_vouchers(self, start: str, end: str, subjects_raw: list[dict]) -> dict:
         """凭证分页拉全量；分录科目带数量/外币核算时再逐张拉明细补维度。"""
-        docs: list[dict] = []
-        page = 1
-        while True:
-            data = self.client.vouchers(start, end, page=page)
-            batch = data.get("docList") or []
-            docs.extend(batch)
-            info = data.get("page") or {}
-            total_page = int(info.get("totalPage") or 1)
-            if not batch or page >= total_page:
-                break
-            page += 1
+        docs = self.client.all_vouchers(start, end)
         code_flags = subject_aux_flags(subjects_raw)
         details: dict[str, dict] = {}
         detail_error = ""
@@ -216,7 +204,6 @@ class JcAdapter(PlatformAdapter):
                 break
             if not any(needs_detail(entry, code_flags) for entry in doc.get("entrys") or []):
                 continue
-            time.sleep(DETAIL_INTERVAL)   # 金财按用户限流（505057），逐张拉明细要节流
             try:
                 details[str(doc.get("docId"))] = self.client.voucher(doc.get("docId"))
                 continue
@@ -226,7 +213,7 @@ class JcAdapter(PlatformAdapter):
                 # 明细只是数量/外币维度的补料：单张失败跳过，连续失败或撞限流才整体降级
                 failed += 1
                 last_error = str(e)
-                if "频率" in last_error or failed >= 10:
+                if getattr(e, "code", None) == RATE_LIMIT_CODE or failed >= 10:
                     break
         if failed:
             detail_error = f"{failed} 张凭证明细拉取失败（{last_error[:120]}）"
@@ -243,15 +230,17 @@ class JcAdapter(PlatformAdapter):
         if not docs:
             raise BridgeError("该账套没有任何凭证，无需导入（可在纷析云直接新建空账套）", "EMPTY_VOUCHERS")
 
+        if ledger.get("voucher_detail_error"):
+            raise BridgeError(
+                "凭证明细拉取失败，含辅助核算/数量/外币维度的账套无法安全导入（服务端会因缺必填维度整批中断）："
+                + str(ledger["voucher_detail_error"]), "DETAIL_UNAVAILABLE")
         warnings: list[str] = []
         skipped: list[str] = []
-        balances = clean_balances(ledger.get("balances") or [], budget)
         subject_aux = {code: flags["aux"] for code, flags in subject_aux_flags(subjects_raw).items()
                        if flags.get("aux")}
+        balances = clean_balances(ledger.get("balances") or [], budget, subject_aux, warnings)
         vouchers = clean_vouchers(docs, ledger.get("voucher_details") or {}, warnings, budget, skipped,
                                   subject_aux)
-        if ledger.get("voucher_detail_error"):
-            warnings.append("凭证明细拉取降级（数量/外币维度可能不完整）：" + str(ledger["voucher_detail_error"]))
 
         # 准则：账套 sysOrg 的枚举名最准（能区分 2019 新旧准则），识别不出再退回结构识别
         standard_name = ledger.get("standard_name") or ""
@@ -264,11 +253,7 @@ class JcAdapter(PlatformAdapter):
             opts.get("accountStandard") or "SMALL_BUSINESS")
 
         enable_period = str(ledger.get("enable_period") or "")
-        enable_date = f"{enable_period}-01" if re.match(r"^\d{4}-\d{2}$", enable_period) else None
-        aux_codes = _aux_subjects_used(subjects_raw, type_names, vouchers)
-        if aux_codes:
-            warnings.append("辅助核算维度未迁移（凭证已按科目全名导入）："
-                            + "、".join(aux_codes[:20]))
+        enable_date = f"{enable_period}-01" if is_period(enable_period) else None
         if skipped:
             warnings.append(f"整张凭证全部为预算分录，已跳过 {len(skipped)} 张："
                             + "、".join(skipped[:20]))
@@ -291,17 +276,3 @@ class JcAdapter(PlatformAdapter):
             skipped_voucher_nos=skipped,
         )
 
-
-def _aux_subjects_used(subjects_raw: list[dict], type_names: dict, vouchers: list[dict]) -> list[str]:
-    """凭证里实际用到的辅助核算科目编码（这些科目的分录辅助维度无法迁移，导入后需手工补）。"""
-    flags = subject_aux_flags(subjects_raw)
-    used = {str(v.get("科目") or "").split(" ")[0] for v in vouchers}
-    return sorted(code for code in used if (flags.get(code) or {}).get("aux"))
-
-
-def _add_months(period: str, months: int) -> str:
-    """期间 YYYY-MM 加若干月（凭证查询范围覆盖未结账期间）。"""
-    if not re.match(r"^\d{4}-\d{2}$", period or ""):
-        return period
-    year, month0 = divmod(int(period[:4]) * 12 + int(period[5:7]) - 1 + months, 12)
-    return f"{year:04d}-{month0 + 1:02d}"

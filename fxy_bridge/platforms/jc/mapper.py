@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import re
 
+from ...core.numbers import num
+
 # 科目类别兜底表（接口 500001 枚举为主，缺失时用它）
 SUBJECT_TYPES = {
     5000010001: "资产", 5000010002: "负债", 5000010003: "共同", 5000010004: "权益",
@@ -42,13 +44,6 @@ AUX_ENTRY_FIELDS = {
 }
 
 _DIRECTION = {0: "借", 1: "贷"}
-
-
-def _num(value) -> float:
-    try:
-        return float(str(value).strip() or 0)
-    except (TypeError, ValueError):
-        return 0.0
 
 
 def _direction(value) -> str:
@@ -116,8 +111,16 @@ def clean_subjects(rows: list[dict], type_names: dict | None = None) -> list[dic
         aux = aux_categories(row)
         if aux:
             vo["auxiliaryAccounting"] = "/".join(dict.fromkeys(aux))
+        # 目标账套是「开关 + 可选单位」两件事：开关单独传，单位只在数量核算时带
         if row.get("isCalcQuantity"):
             vo["quantityAccounting"] = True
+            unit = str(row.get("unitName") or "").strip()
+            if unit:
+                vo["unit"] = unit
+        # 外币科目必须声明币别，否则服务端收到「外币代码」分录也建不上（本地币不声明）
+        currency = str(row.get("currencyCode") or "").strip()
+        if row.get("isCalcMulti") and currency and row.get("isBaseCurrency") is not True:
+            vo["currencyAccounting"] = currency
         out.append(vo)
     return out
 
@@ -155,38 +158,60 @@ def entry_code(entry: dict) -> str:
     return match.group(1) if match else text.strip()
 
 
-def clean_balances(rows: list[dict], budget: set[str] | None = None) -> list[dict]:
+def clean_balances(rows: list[dict], budget: set[str] | None = None,
+                   subject_aux: dict[str, list[str]] | None = None,
+                   warnings: list[str] | None = None) -> list[dict]:
     """期初余额行 -> 导入期初字段（服务端 BalanceInitiaJdyImportVo，英文键）。
 
     只取末级科目（父级由服务端汇总）；金额口径：
     beginAmount=启用期间期初，amountDr/amountCr=本年累计借/贷，yearBeginAmount=年初余额。
+
+    辅助核算账套的 `kmqc/query` 会同时返回「科目汇总行 + 每条辅助维度行」（`isDetailData=true`），
+    服务端按行插入期初（同一科目多行就重复计），所以有维度行的科目只发 `编码_辅助编码` 形式、
+    汇总行跳过；维度编码缺失的维度行跳过并告警。
     """
     budget = budget or set()
-    out = []
+    aux_order = subject_aux or {}
+    warnings = warnings if warnings is not None else []
+    detail_codes = {str(r.get("accountCode") or "").strip() for r in rows if r.get("isDetailData")}
+    out, dropped_detail = [], 0
     for row in rows:
         if row.get("isEndNode") is False:
             continue
-        if str(row.get("accountCode") or "").strip() in budget:
+        code = str(row.get("accountCode") or "").strip()
+        if code in budget:
             continue
-        begin = _num(row.get("beginAmount"))
-        debit = _num(row.get("amountDr"))
-        credit = _num(row.get("amountCr"))
-        year_begin = _num(row.get("yearBeginAmount"))
+        name = str(row.get("accountName") or "").strip()
+        if row.get("isDetailData"):
+            items = entry_aux_items(row, aux_order.get(code) or [])
+            if not items:
+                dropped_detail += 1
+                continue
+            code = f"{code}_{'_'.join(c for c, _ in items)}"
+            name = f"{name}_{'_'.join(n for _, n in items)}"
+        elif code in detail_codes:
+            continue          # 已有辅助维度行，汇总行会重复计
+        begin = num(row.get("beginAmount"))
+        debit = num(row.get("amountDr"))
+        credit = num(row.get("amountCr"))
+        year_begin = num(row.get("yearBeginAmount"))
         if not (begin or debit or credit or year_begin):
             continue
         vo = {
-            "code": str(row.get("accountCode") or "").strip(),
-            "name": str(row.get("accountName") or "").strip(),
+            "code": code,
+            "name": name,
             "balanceDirection": _direction(row.get("directionName") or row.get("direction")),
             "beginBalance": begin,
             "yearTotalDebit": debit,
             "yearTotalCredit": credit,
             "yearTotal": year_begin,
         }
-        qty = _num(row.get("beginQuantityDr")) or _num(row.get("beginQuantity"))
+        qty = num(row.get("beginQuantityDr")) or num(row.get("beginQuantity"))
         if qty:
             vo["beginQuantity"] = qty
         out.append(vo)
+    if dropped_detail:
+        warnings.append(f"{dropped_detail} 行辅助核算期初缺少维度编码，已跳过")
     return out
 
 
@@ -196,7 +221,10 @@ def voucher_no(doc: dict) -> str:
     try:
         number = int(str(doc.get("docCode") or 0))
     except (TypeError, ValueError):
-        return str(doc.get("docTypeAndCode") or f"{word}-{doc.get('docCode') or ''}")
+        raw = str(doc.get("docCode") or "").strip()
+        if raw:
+            return f"{word}-{re.sub(r'^0+(?=\d)', '', raw)}"
+        return str(doc.get("docTypeAndCode") or word)
     return f"{word}-{number}"
 
 
@@ -237,24 +265,29 @@ def clean_vouchers(docs: list[dict], details: dict[str, dict] | None = None,
         detail = details.get(str(doc.get("docId")))
         list_lines = doc.get("entrys") or []
         detail_lines = (detail or {}).get("entrys") or []
-        aligned = bool(detail) and len(detail_lines) == len(list_lines)
+        # 金额一律取列表口径（明细接口金额会异步重算），明细只补维度；
+        # 两个接口都按 rowNo 排序，逐条比对科目编码，不一致就整张退回列表口径，避免静默错配
+        aligned = bool(detail) and len(detail_lines) == len(list_lines) and all(
+            str(de.get("accountCode") or "") == entry_code(le)
+            for de, le in zip(detail_lines, list_lines)
+        )
         if detail and not aligned:
-            warnings.append(f"凭证 {no} 明细分录数与列表不一致，金额退回明细口径")
+            warnings.append(f"凭证 {no} 明细与列表口径不一致，已退回列表金额/科目（辅助/数量维度可能缺失）")
+        pairs = list(zip(detail_lines, list_lines)) if aligned else [(None, le) for le in list_lines]
         kept = 0
-        for index, line in enumerate(detail_lines or list_lines):
-            amount_line = list_lines[index] if aligned else line
-            if detail:
-                code = str(line.get("accountCode") or "").strip()
-                name = str(line.get("accountGradeName") or line.get("accountName") or "").strip()
-                aux_items = entry_aux_items(line, aux_order.get(code) or [])
+        for dim_line, amount_line in pairs:
+            if dim_line is not None:
+                code = str(dim_line.get("accountCode") or "").strip()
+                name = str(dim_line.get("accountGradeName") or dim_line.get("accountName") or "").strip()
+                aux_items = entry_aux_items(dim_line, aux_order.get(code) or [])
                 if aux_items:
                     subject = (f"{code}_{'_'.join(c for c, _ in aux_items)} "
                                f"{name}_{'_'.join(n for _, n in aux_items)}").strip()
                 else:
                     subject = f"{code} {name}".strip()
             else:
-                subject = str(line.get("accountCodeName") or "").strip()
-                code = entry_code(line)
+                subject = str(amount_line.get("accountCodeName") or "").strip()
+                code = entry_code(amount_line)
             if code in budget:
                 dropped += 1
                 continue
@@ -262,27 +295,33 @@ def clean_vouchers(docs: list[dict], details: dict[str, dict] | None = None,
             vo = {
                 "凭证字号": no,
                 "日期": date,
-                "摘要": str(line.get("summary") or "").strip(),
+                "摘要": str((dim_line or amount_line).get("summary") or "").strip(),
                 "科目": subject,
                 "制单人": str(doc.get("creator") or ""),
                 "审核人": str(doc.get("auditor") or ""),
             }
-            debit = _num(amount_line.get("amountDr"))
-            credit = _num(amount_line.get("amountCr"))
+            debit = num(amount_line.get("amountDr"))
+            credit = num(amount_line.get("amountCr"))
             if debit:
                 vo["借方金额"] = debit
             else:
                 vo["贷方金额"] = credit
-            qty = _num(line.get("quantity"))
-            price = _num(line.get("price"))
+            # 数量/外币维度只在明细里
+            qty = num((dim_line or {}).get("quantity"))
+            price = num((dim_line or {}).get("price"))
             if qty:
                 vo["数量"] = qty
                 if price:
                     vo["单价"] = price
-            currency = str(line.get("currencyCode") or "").strip()
+            currency = str((dim_line or {}).get("currencyCode") or "").strip()
             if currency and currency.upper() not in ("RMB", "CNY"):
-                vo["币种"] = currency
-                orig = _num(line.get("origAmountDr")) or _num(line.get("origAmountCr"))
+                # 服务端 VoucherJdyImportVo 的 @Alias 是「外币代码」/「币别」，写「币种」会被静默丢弃
+                vo["外币代码"] = currency
+                vo["币别"] = currency
+                rate = num((dim_line or {}).get("exchangeRate"))
+                if rate:
+                    vo["汇率"] = rate
+                orig = num((dim_line or {}).get("origAmountDr")) or num((dim_line or {}).get("origAmountCr"))
                 if orig:
                     vo["原币金额"] = orig
             out.append(vo)
