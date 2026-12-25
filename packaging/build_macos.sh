@@ -8,6 +8,7 @@ python3 -m PyInstaller --noconfirm --clean --windowed \
   --icon packaging/icon/icon.icns \
   --osx-bundle-identifier cn.fxy.bridge \
   --hidden-import webview.platforms.cocoa \
+  --collect-submodules fxy_bridge \
   --add-data "fxy_bridge/server/static:fxy_bridge/server/static" \
   run_desktop.py
 
