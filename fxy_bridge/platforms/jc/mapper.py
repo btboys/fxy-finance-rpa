@@ -223,7 +223,10 @@ def voucher_no(doc: dict) -> str:
     except (TypeError, ValueError):
         raw = str(doc.get("docCode") or "").strip()
         if raw:
-            return f"{word}-{re.sub(r'^0+(?=\d)', '', raw)}"
+            # 去前导零放在 f-string 外：Python 3.11 的 f-string 表达式里禁止反斜杠（PEP 701 才放开），
+            # 写在里面会让 py3.11 直接 SyntaxError，打包时模块被静默丢弃。
+            raw = re.sub(r"^0+(?=\d)", "", raw)
+            return f"{word}-{raw}"
         return str(doc.get("docTypeAndCode") or word)
     return f"{word}-{number}"
 
