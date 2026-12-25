@@ -105,7 +105,11 @@ def self_test() -> int:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False)
     print(json.dumps(result, ensure_ascii=False), file=sys.stderr)
-    return 0 if ok else 1
+    # 冻结后的窗口版进程可能被非守护线程/驱动句柄拖住不退出（CI 自检会一直挂着），
+    # 冒烟结果已落盘，直接硬退出更可靠。
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0 if ok else 1)
 
 
 def main() -> int:

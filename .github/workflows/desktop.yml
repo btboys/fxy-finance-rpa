@@ -53,7 +53,13 @@ jobs:
       - name: self-test
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "dist\FxyBridge.exe" -ArgumentList "--self-test" -Wait -PassThru
+          $p = Start-Process -FilePath "dist\FxyBridge.exe" -ArgumentList "--self-test" -PassThru
+          try {
+            $p | Wait-Process -Timeout 300 -ErrorAction Stop
+          } catch {
+            Write-Host "self-test 超时，强制结束进程"
+            $p | Stop-Process -Force -ErrorAction SilentlyContinue
+          }
           Get-Content "$env:TEMP\fxybridge-selftest.json"
           if ($p.ExitCode -ne 0) { throw "self-test failed (exit $($p.ExitCode))" }
       - name: installer
