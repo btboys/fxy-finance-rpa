@@ -105,6 +105,10 @@ POST /v1/edf/enumDetail/batchQuery {"enumIdList": ["500001", "200002"]} → 科�
 `personCode|personName` / `projectCode|projectName` / `inventoryCode|inventoryName`。
 所以分录命中「数量/外币/辅助核算」科目时必须逐张拉明细，列表口径只有 `summary/accountCodeName/金额`。
 
+> **明细接口只可信维度，不可信金额**：实测同一张数量核算凭证连续两次 `pz/findById`，金额从 2367.82 变 2465.49
+> （服务端异步重算），而 `pzgl/query` 列表口径稳定且与「数量×单价」一致。客户端因此只从明细取
+> 数量/单价/外币/辅助核算维度，金额一律用列表口径，按分录下标一一配对（两接口都按 rowNo 排序）。
+
 凭证列表行（`pzgl/query`）关键字段：`docId/docType/docCode/voucherDate/creator/auditor/attachedNum/
 voucherStateName`，分录 `entrys` 只有 `summary/accountCodeName/amountDr/amountCr`（**列表口径**，
 不含科目编码、数量、外币、辅助核算）。需要这些维度时分录按 `pz/findById` 逐张补拉：

@@ -115,6 +115,23 @@ class VoucherTest(unittest.TestCase):
         self.assertEqual(out[0]["币种"], "USD")
         self.assertEqual(out[0]["原币金额"], 28.0)
 
+    def test_detail_only_supplies_dimensions_amount_from_list(self):
+        # 实测 findById 金额会异步重算（同凭证两次结果不同），金额必须取列表口径
+        doc = {"docId": 3, "docType": "记", "docCode": "00004", "voucherDate": "2025-06-30",
+               "entrys": [{"summary": "采购", "accountCodeName": "140520 库存商品-插座", "amountDr": 28.68},
+                          {"summary": "采购", "accountCodeName": "220202 应付账款-阳光照明", "amountCr": 28.68}]}
+        detail = {"entrys": [{"summary": "采购", "accountCode": "140520", "accountGradeName": "库存商品-插座",
+                              "amountDr": 60.36, "quantity": 8.0, "price": 3.585, "inventoryCode": "SP001",
+                              "inventoryName": "插座"},
+                             {"summary": "采购", "accountCode": "220202", "accountGradeName": "应付账款-阳光照明",
+                              "amountCr": 60.36, "supplierCode": "S01", "supplierName": "阳光照明"}]}
+        out = clean_vouchers([doc], {"3": detail}, subject_aux={"140520": ["存货"], "220202": ["供应商"]})
+        self.assertEqual(out[0]["借方金额"], 28.68)
+        self.assertEqual(out[0]["数量"], 8.0)
+        self.assertEqual(out[0]["科目"], "140520_SP001 库存商品-插座_插座")
+        self.assertEqual(out[1]["科目"], "220202_S01 应付账款-阳光照明_阳光照明")
+        self.assertNotIn("贷方金额", out[0])
+
     def test_clean_vouchers_with_aux_dimension(self):
         detail = {"entrys": [{"summary": "销售", "accountCode": "1405", "accountGradeName": "库存商品",
                               "amountDr": 500.0, "quantity": 2.0, "inventoryCode": "KCSP0001",

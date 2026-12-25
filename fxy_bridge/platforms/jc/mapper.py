@@ -220,8 +220,10 @@ def clean_vouchers(docs: list[dict], details: dict[str, dict] | None = None,
                    subject_aux: dict[str, list[str]] | None = None) -> list[dict]:
     """凭证 -> 每分录一行的导入字段。
 
-    docs 为列表接口返回的凭证（分录已带摘要/科目/金额），details 为需要明细的凭证
-    docId -> findById 结果（补数量/单价/外币）。辅助核算维度目前未映射，遇到时告警。
+    docs 为列表接口返回的凭证（分录带摘要/科目/金额），details 为需要明细的凭证
+    docId -> findById 结果。明细接口**只取维度**（数量/单价/外币/辅助核算）：
+    实测同一张凭证连续两次 findById 金额会变（服务端异步重算），金额一律用列表口径，
+    两次接口的分录顺序一致（都按 rowNo），因此按下标配对。
     """
     details = details or {}
     budget = budget or set()
@@ -233,9 +235,14 @@ def clean_vouchers(docs: list[dict], details: dict[str, dict] | None = None,
         no = voucher_no(doc)
         date = str(doc.get("voucherDate") or "").strip()[:10]
         detail = details.get(str(doc.get("docId")))
-        lines = (detail or {}).get("entrys") or doc.get("entrys") or []
+        list_lines = doc.get("entrys") or []
+        detail_lines = (detail or {}).get("entrys") or []
+        aligned = bool(detail) and len(detail_lines) == len(list_lines)
+        if detail and not aligned:
+            warnings.append(f"凭证 {no} 明细分录数与列表不一致，金额退回明细口径")
         kept = 0
-        for line in lines:
+        for index, line in enumerate(detail_lines or list_lines):
+            amount_line = list_lines[index] if aligned else line
             if detail:
                 code = str(line.get("accountCode") or "").strip()
                 name = str(line.get("accountGradeName") or line.get("accountName") or "").strip()
@@ -260,8 +267,8 @@ def clean_vouchers(docs: list[dict], details: dict[str, dict] | None = None,
                 "制单人": str(doc.get("creator") or ""),
                 "审核人": str(doc.get("auditor") or ""),
             }
-            debit = _num(line.get("amountDr"))
-            credit = _num(line.get("amountCr"))
+            debit = _num(amount_line.get("amountDr"))
+            credit = _num(amount_line.get("amountCr"))
             if debit:
                 vo["借方金额"] = debit
             else:
@@ -279,7 +286,7 @@ def clean_vouchers(docs: list[dict], details: dict[str, dict] | None = None,
                 if orig:
                     vo["原币金额"] = orig
             out.append(vo)
-        if lines and not kept:
+        if (detail_lines or list_lines) and not kept:
             if skipped is not None:
                 skipped.append(no)
             continue
