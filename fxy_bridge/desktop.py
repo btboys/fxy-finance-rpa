@@ -106,9 +106,13 @@ def self_test() -> int:
         json.dump(result, f, ensure_ascii=False)
     print(json.dumps(result, ensure_ascii=False), file=sys.stderr)
     # 冻结后的窗口版进程可能被非守护线程/驱动句柄拖住不退出（CI 自检会一直挂着），
-    # 冒烟结果已落盘，直接硬退出更可靠。
-    sys.stdout.flush()
-    sys.stderr.flush()
+    # 冒烟结果已落盘，直接硬退出更可靠。窗口版（console=False）下 stdout/stderr 可能是 None。
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream is not None:
+                stream.flush()
+        except (OSError, ValueError):
+            pass
     os._exit(0 if ok else 1)
 
 
