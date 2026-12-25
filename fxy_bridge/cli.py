@@ -195,7 +195,7 @@ def cmd_web(args) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="fxy", description="纷析云旧账导入客户端（多平台桥接）")
-    p.add_argument("--platform", default="jdy", help="来源平台 id（jdy 精斗云 / nmy 柠檬云，默认 jdy）")
+    p.add_argument("--platform", default="jdy", help="来源平台 id（jdy 精斗云 / nmy 柠檬云 / nuo 诺诺云代账 / jc 金财代账，默认 jdy）")
     p.add_argument("--cookie-file", default=os.environ.get(COOKIE_ENV, DEFAULT_COOKIE_FILE))
     p.add_argument("--timeout", type=float, default=20.0)
     p.add_argument("--no-cookie", action="store_true", help="不使用也不写入 cookie 文件")
