@@ -51,6 +51,10 @@ class StubClient:
     def __init__(self):
         self.voucher_range = None
 
+    def customers(self):
+        return [{"customerId": "200", "customerName": "测试公司", "taxType": "2", "accountSetId": 100},
+                {"customerId": "201", "customerName": "未建账客户", "taxType": "1", "accountSetId": None}]
+
     def account_set_for_customer(self, customer_id):
         return {"accountSetId": 100, "name": "测试公司", "fullName": "测试", "locationCode": "330108"}
 
@@ -119,6 +123,29 @@ class StubClient:
 
 
 class FetchLedgerTest(unittest.TestCase):
+    def test_list_accounts_fills_period_and_standard_and_tolerates_info_failure(self):
+        adapter = YqAdapter()
+        stub = StubClient()
+        adapter.client = stub
+        result = adapter.list_accounts()
+        first, second = result["items"]
+        self.assertEqual(first["currentPeriod"], "202512")
+        self.assertEqual(first["period"], "202512")
+        self.assertEqual(first["year"], "2025")
+        self.assertEqual(first["standard"], "SMALL_BUSINESS")
+        self.assertFalse(first["uninitialized"])
+        self.assertIsNone(second["currentPeriod"])
+        self.assertIsNone(second["standard"])
+        self.assertTrue(second["uninitialized"])
+
+        def boom(account_set_id, customer_id):
+            raise BridgeError("账套信息异常", "UPSTREAM")
+
+        stub.account_set_info = boom
+        result = adapter.list_accounts()
+        self.assertIsNone(result["items"][0]["currentPeriod"])
+        self.assertEqual(len(result["items"]), 2)
+
     def test_period_range_optional_modules_and_voucher_links(self):
         adapter = YqAdapter()
         stub = StubClient()

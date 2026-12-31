@@ -58,6 +58,14 @@ class PasswordEncodingTest(unittest.TestCase):
 
 
 class SubjectTest(unittest.TestCase):
+    def test_nonprofit_subject_types_map_to_target_categories(self):
+        rows = clean_subjects([
+            {"code": "3101", "name": "非限定性净资产", "type": "netAss", "direction": -1},
+            {"code": "4101", "name": "捐赠收入", "type": "income", "direction": -1},
+            {"code": "5101", "name": "业务活动成本", "type": "expense", "direction": 1},
+        ])
+        self.assertEqual([r["type"] for r in rows], ["净资产", "收入", "费用"])
+
     def test_clean_subjects_maps_type_direction_aux_quantity_currency(self):
         warnings = []
         rows = clean_subjects(SUBJECTS, warnings)
@@ -452,11 +460,13 @@ class AssetModuleTest(unittest.TestCase):
         self.assertFalse(vo["isPeriod"])
         self.assertEqual(vo["statusVal"], "正常")
 
-    def test_clean_assets_skips_missing_dept_with_warning(self):
+    def test_clean_assets_missing_dept_falls_back_to_default_department(self):
         warnings = []
         out = clean_assets([self.CARD], self.CATEGORIES, [], self.RULES, "202512", warnings)
-        self.assertEqual(out, [])
-        self.assertTrue(any("缺少部门" in w for w in warnings))
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["deptCode"], "00001")
+        self.assertEqual(out[0]["dept"], "未分配部门")
+        self.assertTrue(any("归入默认部门" in w for w in warnings))
 
 
 class VoucherBacklinkTest(unittest.TestCase):

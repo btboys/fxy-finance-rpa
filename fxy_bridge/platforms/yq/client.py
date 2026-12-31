@@ -32,7 +32,9 @@ import hashlib
 import json
 import os
 import random
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import urlencode
 
@@ -48,6 +50,8 @@ CUSTOMER_PAGE_SIZE = 50
 INVOICE_PAGE_SIZE = 100
 JOURNAL_PAGE_SIZE = 200
 VOUCHER_PAGE_SIZE = 100
+JOURNAL_RANGE_MONTHS = 12
+INVOICE_DETAIL_WORKERS = 8
 
 
 def _periods(begin: str, end: str) -> list[str]:
@@ -64,6 +68,20 @@ def _periods(begin: str, end: str) -> list[str]:
         m += 1
         if m > 12:
             y, m = y + 1, 1
+    return out
+
+
+def _flatten_tree(rows: list[dict] | None) -> list[dict]:
+    """科目/期初接口按 children 嵌套返回，导入链路口径是扁平列表（保留父级在前）。"""
+    out: list[dict] = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        item = dict(row)
+        children = item.pop("children", None)
+        out.append(item)
+        if isinstance(children, list):
+            out.extend(_flatten_tree(children))
     return out
 
 
@@ -93,6 +111,19 @@ class YqClient:
         self.acct_set_id: str | None = None
         self.acct_customer_id: str | None = None
         self.acct_area_code: str = ""
+        self._local = threading.local()
+
+    def _thread_session(self) -> requests.Session:
+        """明细并发拉取时每线程独立 Session（复制登录 cookie，避免共享 Session 竞态）。"""
+        current = getattr(self._local, "session", None)
+        if current is None:
+            current = http.session(referer=BASE + "/")
+            current.headers.update(self.s.headers)
+            for cookie in self.s.cookies:
+                current.cookies.set(cookie.name, cookie.value, domain=cookie.domain,
+                                    path=cookie.path, secure=bool(cookie.secure))
+            self._local.session = current
+        return current
 
     # ---------- 底层请求 ----------
 
@@ -105,9 +136,10 @@ class YqClient:
         json_body: Any = None,
         form: dict | None = None,
         headers: dict | None = None,
+        session: requests.Session | None = None,
     ) -> Any:
         try:
-            r = self.s.request(
+            r = (session or self.s).request(
                 method,
                 BASE + path,
                 params=params,
@@ -265,11 +297,11 @@ class YqClient:
 
     def subjects(self) -> list[dict]:
         """科目全量（含层级、方向、辅助核算/数量/外币开关）。"""
-        return self._request("GET", "/financeweb/finance/customerAccountTitles/all") or []
+        return _flatten_tree(self._request("GET", "/financeweb/finance/customerAccountTitles/all") or [])
 
     def balances(self) -> list[dict]:
         """科目级期初余额（嵌套 openingBalance；direction=1 借 / -1 贷）。"""
-        return self._request("GET", "/financeweb/finance/openingBalance/all") or []
+        return _flatten_tree(self._request("GET", "/financeweb/finance/openingBalance/all") or [])
 
     def aux_balances(self) -> list[dict]:
         """辅助核算期初行（含每科目汇总行 + 各辅助项行）。"""
@@ -316,9 +348,16 @@ class YqClient:
         }
 
     def _invoice_request(self, method: str, path: str, *, params: dict | None = None,
-                         json_body: Any = None) -> Any:
+                         json_body: Any = None, session: requests.Session | None = None) -> Any:
         return self._request(method, path, params=params, json_body=json_body,
-                             headers=self._invoice_headers())
+                             headers=self._invoice_headers(), session=session)
+
+    def _fetch_details(self, rows: list[dict], fetch) -> list[dict]:
+        """并发拉取发票明细，结果顺序与输入一致。"""
+        if not rows:
+            return []
+        with ThreadPoolExecutor(max_workers=INVOICE_DETAIL_WORKERS) as pool:
+            return list(pool.map(lambda row: fetch(row, self._thread_session()), rows))
 
     def invoice_outputs(self, begin_date: str, end_date: str) -> list[dict]:
         """销项发票全量（invoiceweb 列表 + 逐票明细货物；begin/end 为 YYYY-MM-DD）。"""
@@ -342,6 +381,7 @@ class YqClient:
                     "withComplement": "1",
                 },
             ) or []
+            page_rows = []
             for row in body:
                 key = str(row.get("invoiceId") or f"{row.get('invoiceCode')}-{row.get('invoiceNumber')}")
                 if key in seen:
@@ -349,7 +389,11 @@ class YqClient:
                 seen.add(key)
                 row = dict(row)
                 row["_direction"] = "OUT"
-                detail = self._output_invoice_detail(row.get("invoiceId"))
+                page_rows.append(row)
+            details = self._fetch_details(
+                page_rows, lambda row, session: self._output_invoice_detail(row.get("invoiceId"), session)
+            )
+            for row, detail in zip(page_rows, details):
                 if detail:
                     for field in ("documentId", "documentCode"):
                         if not row.get(field) and detail.get(field):
@@ -363,7 +407,7 @@ class YqClient:
             page += 1
         return rows
 
-    def _output_invoice_detail(self, invoice_id: Any) -> dict:
+    def _output_invoice_detail(self, invoice_id: Any, session: requests.Session | None = None) -> dict:
         if not invoice_id:
             return {}
         try:
@@ -371,6 +415,7 @@ class YqClient:
                 "GET",
                 "/invoiceweb/invoice/output/general/detail",
                 params={"customerId": self.acct_customer_id or "", "id": invoice_id},
+                session=session,
             ) or {}
         except SessionError:
             raise
@@ -413,6 +458,7 @@ class YqClient:
                     "nsrmc": "",
                 },
             ) or []
+            page_rows = []
             for row in body:
                 key = str(row.get("invoiceId") or f"{row.get('invoiceCode')}-{row.get('invoiceNumber')}")
                 if key in seen:
@@ -420,7 +466,14 @@ class YqClient:
                 seen.add(key)
                 row = dict(row)
                 row["_direction"] = "IN"
-                detail = self._input_general_detail(row.get("invoiceId"), row.get("invoiceClass"))
+                page_rows.append(row)
+            details = self._fetch_details(
+                page_rows,
+                lambda row, session: self._input_general_detail(
+                    row.get("invoiceId"), row.get("invoiceClass"), session
+                ),
+            )
+            for row, detail in zip(page_rows, details):
                 if detail:
                     for field in ("documentId", "documentCode"):
                         if not row.get(field) and detail.get(field):
@@ -434,7 +487,8 @@ class YqClient:
             page += 1
         return rows
 
-    def _input_general_detail(self, invoice_id: Any, invoice_class: Any) -> dict:
+    def _input_general_detail(self, invoice_id: Any, invoice_class: Any,
+                              session: requests.Session | None = None) -> dict:
         if not invoice_id:
             return {}
         try:
@@ -443,6 +497,7 @@ class YqClient:
                 "/invoiceweb/invoice/input/general/querySingle",
                 json_body={"invoiceId": invoice_id, "invoiceClass": invoice_class,
                            "companyId": self.acct_customer_id or ""},
+                session=session,
             ) or {}
         except SessionError:
             raise
@@ -539,57 +594,61 @@ class YqClient:
 
     def journals(self, accounts: list[dict], begin_period: str, end_period: str) -> list[dict]:
         """按账户拉取日记账流水（v2/query；日期 YYYYMMDD，pageNo 从 0 开始）。"""
-        begin_date = begin_period.replace("-", "") + "01"
-        y, m = int(end_period[:4]), int(end_period[5:7]) if "-" in end_period else int(end_period[4:6])
-        end_date = f"{y:04d}{m:02d}{calendar.monthrange(y, m)[1]:02d}"
+        months = _periods(begin_period, end_period)
         rows: list[dict] = []
         for account in accounts:
             type_code = str(account.get("_type_code") or account.get("type") or "b")
             if type_code not in ("b", "c"):
                 type_code = "b" if type_code == "b" else "c"
-            page = 0
             size = JOURNAL_PAGE_SIZE
-            got = 0
-            while True:
-                body = self._request(
-                    "POST",
-                    "/financeweb/erp/cashier/journal/v2/query",
-                    json_body={
-                        "type": type_code,
-                        "accountId": account.get("id"),
-                        "beginDate": begin_date,
-                        "endDate": end_date,
-                        "pageNo": page,
-                        "pageSize": size,
-                        "direction": "",
-                        "ieCategoryId": "",
-                        "searchText": "",
-                        "accountStatus": "",
-                        "showFcurAmount": True,
-                        "sortField": "",
-                        "sortWay": "",
-                        "showMonthAndYearRow": False,
-                        "showOnlyRowList": True,
-                        "summary": "",
-                        "oppositeAccountName": "",
-                        "auxiliaryName": "",
-                        "remark": "",
-                        "documentViewNumber": "",
-                    },
-                ) or {}
-                batch = body.get("list") or []
-                for row in batch:
-                    row = dict(row)
-                    row["_accountType"] = type_code
-                    rows.append(row)
-                got += len(batch)
-                try:
-                    total = int(body.get("totalCount") or 0)
-                except (TypeError, ValueError):
-                    total = 0
-                if not batch or len(batch) < size or (total and got >= total):
-                    break
-                page += 1
+            # 亿企日记账接口限制查询起止不超过 2 年，按 12 个月分段查询再合并
+            for start in range(0, len(months), JOURNAL_RANGE_MONTHS):
+                chunk = months[start:start + JOURNAL_RANGE_MONTHS]
+                begin_date = chunk[0].replace("-", "") + "01"
+                y, m = int(chunk[-1][:4]), int(chunk[-1][5:7])
+                end_date = f"{y:04d}{m:02d}{calendar.monthrange(y, m)[1]:02d}"
+                page = 0
+                got = 0
+                while True:
+                    body = self._request(
+                        "POST",
+                        "/financeweb/erp/cashier/journal/v2/query",
+                        json_body={
+                            "type": type_code,
+                            "accountId": account.get("id"),
+                            "beginDate": begin_date,
+                            "endDate": end_date,
+                            "pageNo": page,
+                            "pageSize": size,
+                            "direction": "",
+                            "ieCategoryId": "",
+                            "searchText": "",
+                            "accountStatus": "",
+                            "showFcurAmount": True,
+                            "sortField": "",
+                            "sortWay": "",
+                            "showMonthAndYearRow": False,
+                            "showOnlyRowList": True,
+                            "summary": "",
+                            "oppositeAccountName": "",
+                            "auxiliaryName": "",
+                            "remark": "",
+                            "documentViewNumber": "",
+                        },
+                    ) or {}
+                    batch = body.get("list") or []
+                    for row in batch:
+                        row = dict(row)
+                        row["_accountType"] = type_code
+                        rows.append(row)
+                    got += len(batch)
+                    try:
+                        total = int(body.get("totalCount") or 0)
+                    except (TypeError, ValueError):
+                        total = 0
+                    if not batch or len(batch) < size or (total and got >= total):
+                        break
+                    page += 1
         return rows
 
     # ---------- 固定资产（v3 接口 /erp/v3/card/*） ----------

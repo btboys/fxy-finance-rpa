@@ -433,7 +433,7 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
   });
 
   const importedCount = accounts.filter((a) => a.imported).length;
-  const selectableIds = filtered.filter((a) => !a.imported).map((a) => a.acctId);
+  const selectableIds = filtered.filter((a) => !a.imported && !a.uninitialized).map((a) => a.acctId);
   const selectedInView = selectableIds.filter((id) => selected.includes(id));
   const allSelected = selectableIds.length > 0 && selectedInView.length === selectableIds.length;
   const someSelected = selectedInView.length > 0 && !allSelected;
@@ -446,13 +446,15 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
     }
   };
 
-  const toggleRow = (id) =>
+  const toggleRow = (id) => {
+    if (accounts.find((a) => a.acctId === id)?.uninitialized) return;
     setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
+  };
 
   /* ---------- 批量导入 ---------- */
 
   const startBatch = async () => {
-    const picked = accounts.filter((a) => selected.includes(a.acctId) && !a.imported);
+    const picked = accounts.filter((a) => selected.includes(a.acctId) && !a.imported && !a.uninitialized);
     if (!picked.length) return message.warning("请先勾选要导入的账套");
     setRunning(true);
     let done = 0;
@@ -851,10 +853,10 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
                         <td style={{ paddingLeft: 14 }}>
                           <Checkbox
                             checked={checked}
-                            disabled={r.imported || running}
+                            disabled={r.imported || r.uninitialized || running}
                             onChange={() => toggleRow(id)}
                             aria-label={`选择 ${r.name}`}
-                            title={r.imported ? "已导入，无需重复导入" : undefined}
+                            title={r.uninitialized ? "亿企代账侧尚未建账，无需导入" : (r.imported ? "已导入，无需重复导入" : undefined)}
                           />
                         </td>
                         <td>
@@ -866,8 +868,8 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
                             <span className="cell-name__id">ID {id}</span>
                           </div>
                         </td>
-                        <td className="num" title={r.currentPeriod ? "当前期间" : "启用期间"}>
-                          {r.currentPeriod || r.period || "—"}
+                        <td className="num" title={r.uninitialized ? "亿企代账侧尚未建账" : (r.currentPeriod ? "当前期间" : "启用期间")}>
+                          {r.uninitialized ? "未建账" : (r.currentPeriod || r.period || "—")}
                         </td>
                         <td>
                           <div className="cell-rule">
@@ -893,7 +895,9 @@ export default function Workbench({ platform, fxy, auth, onOpenAuth, onBack }) {
                           />
                         </td>
                         <td>
-                          {r.imported && !st ? (
+                          {r.uninitialized ? (
+                            <Tag tone="gray">未建账</Tag>
+                          ) : r.imported && !st ? (
                             <Tag tone="gray">不参与</Tag>
                           ) : (
                             <StatusCell st={st} onFailDetail={() => setFailOpen(true)} />

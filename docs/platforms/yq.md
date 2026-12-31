@@ -74,9 +74,13 @@ POST /finance/accDocs/documentList                 凭证全量 {"beginPeriod":"
 
 响应包络 `{"head": {code, status: "Y"|"N", msg}, "body": ...}`；`status != "Y"` 即失败。
 
+来源端只读：客户端只调用登录、会话切户（`PUT /account/session/accountSet`，仅选择查询上下文）和查询接口，
+不调用任何新增/修改/删除来源账套业务数据的接口。
+
 ### 关键字段
 
-- 科目：`code/name/fullName/type`（`ass`资产 `lia`负债 `equ`权益 `cos`成本 `pro`损益）、
+- 科目：`code/name/fullName/type`（`ass`资产 `lia`负债 `equ`权益 `cos`成本 `pro`损益 `com`共同；
+  民非账套另有 `netAss`净资产 `income`收入 `expense`费用）、
   `direction`（`1`借 `-1`贷）、`last` 是否末级、`assistantType`/`auxiliaryTypes`（`c`客户 `s`供应商
   `d`部门 `e`员工 `i`存货 `p`项目，纷析云「员工」叫「职员」）、`useQuantity`/`logicalUseQuantity`、
   `unit`、`useFcur`/`fcurCode`。
@@ -172,7 +176,10 @@ detailList[{rowNum,expensesProjectId,description,amount,taxAmount,receiptNum,ben
 
 ## 3. 客户端清洗口径
 
-- 科目：`type` 映射为资产/负债/权益/成本/损益（未知类别按损益并告警）；`direction` 1/-1 → 借/贷；
+- 科目树与期初树：`customerAccountTitles/all` 与 `openingBalance/all` 按 `children` 嵌套返回，客户端递归摊平后再清洗。
+- 账套列表：逐户读取 `accountSet/{id}` 取得 `createPeriod/currentPeriod/systemAccountName`，列表直接展示当前期间与准则；
+  没有 `accountSetId` 的客户标记为「未建账」，不可勾选导入。
+- 科目：`type` 映射为资产/负债/权益/成本/损益/共同，民非账套映射为净资产/收入/费用（未知类别按损益并告警）；`direction` 1/-1 → 借/贷；
   `auxiliaryTypes` → `auxiliaryAccounting`（按声明顺序，员工→职员）；`useQuantity`/`logicalUseQuantity` →
   `quantityAccounting` + `unit`；`useFcur` → `currencyAccounting`（本币不声明）。
 - 期初：只取末级；`beginBalance=openingBalance`、`yearTotalDebit=debitTotal`、
@@ -202,10 +209,12 @@ detailList[{rowNum,expensesProjectId,description,amount,taxAmount,receiptNum,ben
   当已存在账户跳过，客户端把来源 `001` 统一改为 `001-1` 新建（流水账户编码同步改为 `001-1`）。
 - 日记账：`incomeAmount`→debit（收入）、`expenseAmount`→credit（支出）；`number`→`bankSerialNumber`（≤64 幂等）；
   `documentPeriod`+`documentViewNumber`→凭证回链（没有则留空）；`oppositeTitleCode`→`oppositeSubjectCode`。
+  日记账查询接口限制起止跨度不超过 2 年，客户端按 12 个月分段查询后合并。
 - 固定资产：类别按来源 01/02/03 三类展开为 `assetTypes`；为避免三类中同名 code 冲突，02/03 类代码加前缀
   `02_`/`03_`（01 保持原 code）；卡片的 `assetsType` 使用同一映射码。`useMonth` 由期初累计折旧 / 月折旧额折算
   （无累计折旧按 0）；`totalDepreciation`=期初已提；`yearTotalDepreciation` 按开始使用月份与录入期间计算；
-  `residualRate` 按百分数（5=5%）；`deptCode`/`dept` 取部门档案；`addTypeVal` 取得规则「购进」→购入、
+  `residualRate` 按百分数（5=5%）；`deptCode`/`dept` 取部门档案，来源卡片未填部门时统一归入默认部门
+  `00001/未分配部门` 并告警（目标资产导入要求部门编码非空）；`addTypeVal` 取得规则「购进」→购入、
   「工程转入」→在建工程转入、其他→其他；`depreciationMethod` 2=不折旧，其余=平均年限法；`status` 0 正常/1 停用。
 
 ## 4. 已知限制
@@ -220,7 +229,7 @@ detailList[{rowNum,expensesProjectId,description,amount,taxAmount,receiptNum,ben
   `voucherPeriod=YYYYMM`、`voucherNo=字-编号`。来源没有任何关联凭证字段时保持留空；发票详情里的 documentId 也会
   回填到列表行再解析。目标按「期间+字+号」匹配已导入凭证，匹配不上不报错。
 - 日记账外币：来源列表给 `incomeFcurAmount/expenseFcurAmount`，未取专门汇率接口，外币流水仅迁本位币金额。
-- 固定资产：只迁 v3 卡片当前台账；使用部门必须能匹配来源部门档案（否则跳过并告警）；卡片税额/费用科目按来源
+- 固定资产：只迁 v3 卡片当前台账；来源卡片无部门时归入默认部门「未分配部门」并告警；卡片税额/费用科目按来源
   科目编码原样带出；历史各期折旧不迁移（由目标按月续提）。
 - 出纳账户 `001` 编码改名 `001-1` 是本客户端对目标预置账户的规避，来源真实编码会发生变化。
 - 多辅助核算类别（`enableMultiAuxiliary`）的**组合期初**不迁移：`correspondence`/`inventory` 行只带单个

@@ -142,16 +142,32 @@ class YqAdapter(PlatformAdapter):
         rows = self.client.customers()
         items = []
         for row in rows:
+            acct_id = str(row.get("customerId") or "")
+            info: dict = {}
+            account_set_id = row.get("accountSetId")
+            if account_set_id:
+                try:
+                    info = self.client.account_set_info(account_set_id, acct_id) or {}
+                except SessionError:
+                    raise
+                except BridgeError:
+                    info = {}
+            enable_period = _period(info.get("createPeriod") or info.get("period"))
+            current_period = _period(info.get("currentPeriod")) or enable_period
+            standard = standard_from_system_name(
+                info.get("systemAccountName") or info.get("companyAccountName") or ""
+            )
             items.append(
                 {
-                    "acctId": str(row.get("customerId") or ""),
+                    "acctId": acct_id,
                     "number": row.get("taxNo") or "",
                     "name": row.get("customerName"),
-                    "year": None,
-                    "period": None,
-                    "currentPeriod": None,
-                    "standard": None,
+                    "year": enable_period[:4] if enable_period else None,
+                    "period": enable_period.replace("-", "") if enable_period else None,
+                    "currentPeriod": current_period.replace("-", "") if current_period else None,
+                    "standard": standard,
                     "vatType": vat_type_from_tax_type(row.get("taxType")),
+                    "uninitialized": not bool(account_set_id),
                 }
             )
         return {"total": len(items), "items": items}

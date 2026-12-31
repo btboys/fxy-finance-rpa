@@ -25,6 +25,10 @@ SUBJECT_TYPES = {
     "cos": "成本",
     "pro": "损益",
     "com": "共同",
+    # 民间非营利组织会计制度
+    "netAss": "净资产",
+    "income": "收入",
+    "expense": "费用",
 }
 
 # 辅助核算类别代码（前端常量 {c:客户, s:供应商, d:部门, e:员工, i:存货, p:项目}），
@@ -939,6 +943,7 @@ def clean_assets(cards: list[dict], categories: list[dict], departments: list[di
     rule_by_id = {str(r.get("strId")): r for r in change_rules or []}
     entry_date = f"{entry_period[:4]}-{entry_period[4:6]}-01"
     out: list[dict] = []
+    missing_dept = 0
     for card in cards:
         number = str(card.get("number") or "").strip()
         name = str(card.get("name") or "").strip()
@@ -952,8 +957,12 @@ def clean_assets(cards: list[dict], categories: list[dict], departments: list[di
         assets_type = asset_type_key(type_code, category_code)
         dept = dept_by_id.get(str(card.get("departmentId") or ""))
         if not dept:
-            warnings.append(f"固定资产 {number} {name} 缺少部门信息，已跳过")
-            continue
+            # 目标资产导入要求部门编码非空；来源允许卡片不填部门，统一归入默认部门
+            missing_dept += 1
+            dept_code, dept_name = "00001", "未分配部门"
+        else:
+            dept_code = str(dept.get("code") or "").strip()
+            dept_name = str(dept.get("name") or "").strip()
         start_period = str(card.get("activatePeriod") or "").strip()
         if len(start_period) != 6:
             warnings.append(f"固定资产 {number} {name} 缺少开始使用月份，已跳过")
@@ -1005,8 +1014,8 @@ def clean_assets(cards: list[dict], categories: list[dict], departments: list[di
             "totalDepreciation": total_depr,
             "yearTotalDepreciation": _asset_year_depreciation(start_period, entry_period, use_month, monthly),
             "isPeriod": start_period < entry_period,
-            "deptCode": str(dept.get("code") or "").strip(),
-            "dept": str(dept.get("name") or "").strip(),
+            "deptCode": dept_code,
+            "dept": dept_name,
         }
         if card.get("quantity") not in (None, ""):
             vo["quantity"] = _num(card.get("quantity"))
@@ -1023,4 +1032,6 @@ def clean_assets(cards: list[dict], categories: list[dict], departments: list[di
         if remark:
             vo["remark"] = remark
         out.append(vo)
+    if missing_dept:
+        warnings.append(f"{missing_dept} 张固定资产缺少部门信息，已归入默认部门「未分配部门」")
     return out
