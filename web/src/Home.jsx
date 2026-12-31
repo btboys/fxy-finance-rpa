@@ -3,6 +3,13 @@ import TopBar from "./TopBar.jsx";
 import UpdateCenter from "./UpdateCenter.jsx";
 import AuthControl from "./AuthControl.jsx";
 import { Tag } from "./ui.jsx";
+import jdyLogo from "./assets/platforms/jdy.png";
+import nmyLogo from "./assets/platforms/nmy.png";
+import nuoLogo from "./assets/platforms/nuo.png";
+import jcLogo from "./assets/platforms/jc.png";
+import yqLogo from "./assets/platforms/yq.png";
+
+const PLATFORM_LOGOS = { jdy: jdyLogo, nmy: nmyLogo, nuo: nuoLogo, jc: jcLogo, yq: yqLogo };
 
 /**
  * 入口页：只做一件事——选择来源平台。
@@ -41,7 +48,13 @@ export default function Home({
                 const st = statuses[p.id];
                 return (
                   <button key={p.id} type="button" className="prow" onClick={() => onPick(p)}>
-                    <span className="prow__mark" aria-hidden="true">{p.name.slice(0, 1)}</span>
+                    <span className="prow__mark" aria-hidden="true">
+                      {PLATFORM_LOGOS[p.id] ? (
+                        <img src={PLATFORM_LOGOS[p.id]} alt="" />
+                      ) : (
+                        p.name.slice(0, 1)
+                      )}
+                    </span>
                     <span className="prow__body">
                       <span className="prow__row">
                         <span className="prow__name">{p.name}</span>

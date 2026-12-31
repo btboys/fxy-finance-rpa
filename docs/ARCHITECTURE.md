@@ -25,6 +25,7 @@ Infrastructure   fxy_bridge/platforms/jdy/*（精斗云 HTTP 客户端/清洗）
 | `fxy_bridge/platforms/nmy/` | 柠檬云：`client.py`（OAuth2 登录/账套/科目/凭证）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |
 | `fxy_bridge/platforms/nuo/` | 诺诺云代账：`client.py`（验证码登录 + SSO + 代账机构/账套/科目/期初/凭证）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |
 | `fxy_bridge/platforms/jc/` | 金财代账：`client.py`（滑块验证码登录 + 代账机构客户/账套 token/科目/期初/凭证）、`captcha.py`（拼图缺口定位）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |
+| `fxy_bridge/platforms/yq/` | 亿企代账：`client.py`（账号密码登录 + 代账客户/账套会话/科目/期初/凭证）、`mapper.py`（字段清洗）、`adapter.py`（契约实现） |
 | `fxy_bridge/fxy/` | 目标系统纷析云：授权登录（/api 前缀自动探测，登录 `device=rpa` 与网页端 `pc` 隔离）、`/sync/jdy/push` |
 | `fxy_bridge/server/` | 本地 HTTP 服务：`app.py`（静态资源/会话 cookie）、`routes.py`（泛化路由）、`static/`（前端产物） |
 | `web/` | React 前端：平台卡片（注册表驱动）、通用导入流程 ImportFlow |
@@ -95,3 +96,4 @@ POST /api/import                        单账套导入 {platform, acctId, compa
 - 柠檬云：OAuth2 鉴权三件套、账套/期间/科目/凭证接口与清洗映射见 [platforms/nmy.md](platforms/nmy.md)。
 - 诺诺云代账：图形验证码 + SSO 登录链、代账机构上下文、记账接口与清洗映射见 [platforms/nuo.md](platforms/nuo.md)。
 - 金财代账：滑块拼图自动求解 + 代账机构客户（一客户一账套）切换、记账接口与清洗映射见 [platforms/jc.md](platforms/jc.md)。
+- 亿企代账：账号密码登录 + cookie 会话 + 客户账套切换、科目/期初（辅助/数量/外币）/凭证/发票/费用单据/出纳账户/日记账/固定资产接口与清洗映射见 [platforms/yq.md](platforms/yq.md)；工资未迁移。
