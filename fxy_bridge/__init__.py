@@ -3,7 +3,7 @@
 from .core.errors import BridgeError, SessionError, TwoFactorRequired
 from .platforms.jdy.client import JdyClient
 
-__version__ = "0.10.1"
+__version__ = "0.11.0"
 
 __all__ = [
     "BridgeError",
